@@ -2,7 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import { Award, X } from 'lucide-react';
 import { useTranslation } from './localization';
 
-type Props = { name: string; email: string; phone: string; durationMonths?: number };
+type Props = {
+  name: string;
+  email: string;
+  phone: string;
+  durationMonths?: number;
+  onEnrolled?: (result: { emailSent: boolean; emailError: string; goldCard?: { cardId: string; url: string } | null }) => void;
+};
 
 const membershipDateAfterMonths = (startDate: string, months: number) => {
   const [year, month, day] = startDate.split('-').map(Number);
@@ -19,7 +25,7 @@ const today = () => {
 };
 
 // Shortcut next to "Book again": enrols the appointment's customer in the Gold plan without leaving the calendar.
-export default function EnrollGold({ name, email, phone, durationMonths = 2 }: Props) {
+export default function EnrollGold({ name, email, phone, durationMonths = 2, onEnrolled }: Props) {
   const { translate: tr } = useTranslation();
   const dialog = useRef<HTMLDialogElement>(null);
   const [eligible, setEligible] = useState<boolean | null>(null);
@@ -60,6 +66,7 @@ export default function EnrollGold({ name, email, phone, durationMonths = 2 }: P
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || 'Unable to enroll this customer.');
+      onEnrolled?.(data);
       setDone(true);
       setOpen(false);
       setEligible(true);
@@ -87,7 +94,7 @@ export default function EnrollGold({ name, email, phone, durationMonths = 2 }: P
           <label className="block text-xs font-bold text-stone-700">{tr('End date')}
             <input required type="date" value={paidThrough} onChange={(event) => setPaidThrough(event.target.value)} className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2.5 text-sm font-normal" />
           </label>
-          <p className="text-xs text-stone-500">{tr('The customer is emailed their Gold membership details.')}</p>
+          <p className="text-xs text-stone-500">{tr('The customer is emailed their Gold membership details and digital card.')}</p>
           {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{tr(error)}</p>}
           <div className="flex justify-end gap-2">
             <button type="button" disabled={saving} onClick={() => setOpen(false)} className="rounded-lg border border-stone-300 px-4 py-2 text-sm">{tr('Cancel')}</button>

@@ -2318,6 +2318,11 @@ function AdminGate({ children }) {
   const [setupSecret, setSetupSecret] = useState('');
   const [setupPassword, setSetupPassword] = useState('');
   const [setupPasswordConfirmation, setSetupPasswordConfirmation] = useState('');
+  const [cardReturnPath] = useState(() => {
+    if (typeof window === 'undefined') return '';
+    const returnTo = new URLSearchParams(window.location.search).get('returnTo') || '';
+    return /^\/card\/[A-Za-z0-9_-]{43}\/?$/.test(returnTo) ? returnTo : '';
+  });
 
   useEffect(() => {
     fetch('/api/booking?view=owner-session')
@@ -2331,6 +2336,10 @@ function AdminGate({ children }) {
       .catch((requestError) => setError(requestError.message || 'Unable to verify owner session.'))
       .finally(() => setIsCheckingSession(false));
   }, []);
+
+  useEffect(() => {
+    if (dashboardUser && cardReturnPath) window.location.replace(cardReturnPath);
+  }, [dashboardUser, cardReturnPath]);
 
   const signOut = async (forgetDevice = false) => {
     try {
@@ -2498,6 +2507,7 @@ function GoldCardPortal({ token }) {
   const [staffRewardsError, setStaffRewardsError] = useState('');
   const [isLoadingStaffRewards, setIsLoadingStaffRewards] = useState(false);
   const [staffRewardsRefresh, setStaffRewardsRefresh] = useState(0);
+  const [isBookingAgain, setIsBookingAgain] = useState(false);
   const [awardingBookingId, setAwardingBookingId] = useState('');
   const [isRedeeming, setIsRedeeming] = useState(false);
   const [redeemBookingId, setRedeemBookingId] = useState('');
@@ -2535,12 +2545,29 @@ function GoldCardPortal({ token }) {
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.message || 'Unable to link this Gold card.');
-      setNotice(`Card linked to ${result.member.name}. Gold benefits are active only when valid paid dates are recorded.`);
+      setNotice(result.emailSent
+        ? `Card linked to ${result.member.name}. Digital card ${result.goldCard?.cardId || cardData?.card?.cardId || ''} emailed to ${result.member.email}. Gold benefits require valid paid dates.`
+        : `Card linked to ${result.member.name}, but the email failed: ${result.emailError || 'check Gmail configuration and retry.'}`);
       setCardData(await loadCard());
     } catch (requestError) {
       setError(requestError.message || 'Unable to link this Gold card.');
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const bookAgain = async () => {
+    setIsBookingAgain(true);
+    setError('');
+    try {
+      const response = await fetch(`/api/booking?view=loyalty-card-booking&token=${encodeURIComponent(token)}`, { cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message || 'Unable to start a booking from this Gold card.');
+      window.sessionStorage.setItem('mtt_gold_card_booking_prefill', JSON.stringify(result));
+      window.location.assign('/');
+    } catch (requestError) {
+      setError(requestError.message || 'Unable to start a booking from this Gold card.');
+      setIsBookingAgain(false);
     }
   };
 
@@ -2571,13 +2598,15 @@ function GoldCardPortal({ token }) {
   const member = cardData?.member;
   const membership = cardData?.membership;
   const staffAccess = cardData?.access === 'staff';
+  const canManageRewards = cardData?.canManageRewards === true;
+  const canMarkLost = cardData?.canMarkLost === true;
   const memberEmail = member?.email || '';
   const staffMember = staffDashboard?.members?.find((item) => item.email === memberEmail);
   const eligibleVisits = (staffDashboard?.eligibleBookings || []).filter((item) => item.email === memberEmail);
   const redeemableBookings = staffMember?.receiptCandidates || [];
 
   useEffect(() => {
-    if (!staffAccess || card?.status !== 'active' || !memberEmail) {
+    if (!canManageRewards || card?.status !== 'active' || !memberEmail) {
       setStaffDashboard(null);
       setStaffRewardsError('');
       return undefined;
@@ -2596,7 +2625,7 @@ function GoldCardPortal({ token }) {
       })
       .finally(() => { if (active) setIsLoadingStaffRewards(false); });
     return () => { active = false; };
-  }, [staffAccess, card?.status, memberEmail, staffRewardsRefresh]);
+  }, [canManageRewards, card?.status, memberEmail, staffRewardsRefresh]);
 
   useEffect(() => {
     if (redeemableBookings.length && !redeemableBookings.some((booking) => booking.bookingId === redeemBookingId)) {
@@ -2668,7 +2697,7 @@ function GoldCardPortal({ token }) {
 
           {!isLoading && card?.status === 'unassigned' && staffAccess && (
             <form onSubmit={onboardMember} className="space-y-4">
-              <p className="text-sm leading-6 text-slate-600">Link this card to a new or existing Gold member. Use their existing email to keep their points together. Leave paid dates blank to keep benefits inactive until payment is recorded.</p>
+              <p className="text-sm leading-6 text-slate-600">Card ID {card.cardId} was filled from the scan. Enter the member’s details; use their existing email to keep rewards together. Paid dates can be added after payment is confirmed.</p>
               <label className="block text-xs font-semibold text-slate-700">Member name<input required maxLength={120} value={form.name} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))} className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-sm" /></label>
               <label className="block text-xs font-semibold text-slate-700">Email<input required type="email" maxLength={254} value={form.email} onChange={(event) => setForm((current) => ({ ...current, email: event.target.value }))} className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-sm" /></label>
               <label className="block text-xs font-semibold text-slate-700">Phone (optional)<input type="tel" maxLength={50} value={form.phone} onChange={(event) => setForm((current) => ({ ...current, phone: event.target.value }))} className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-sm" /></label>
@@ -2695,14 +2724,14 @@ function GoldCardPortal({ token }) {
                 <div className="rounded-2xl border border-slate-200 p-4 text-sm">
                   <p className="font-semibold">{member.name}</p>
                   <p className="mt-1 text-slate-600">{member.email}{member.phone ? ` · ${member.phone}` : ''}</p>
-                  <button type="button" onClick={() => setConfirmLost(true)} className="mt-4 rounded-lg border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50">Mark card lost</button>
+                  {canMarkLost && <button type="button" onClick={() => setConfirmLost(true)} className="mt-4 rounded-lg border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50">Mark card lost</button>}
                   {confirmLost && <div className="mt-3 rounded-lg bg-rose-50 p-3 text-xs text-rose-900">
                     <p>Mark {card.cardId} lost? The member’s points stay on their profile.</p>
                     <div className="mt-2 flex gap-2"><button type="button" disabled={isMarkingLost} onClick={markCardLost} className="rounded-lg bg-rose-700 px-3 py-2 font-semibold text-white disabled:opacity-50">{isMarkingLost ? 'Saving…' : 'Confirm lost'}</button><button type="button" onClick={() => setConfirmLost(false)} className="rounded-lg border border-rose-200 px-3 py-2 font-semibold">Cancel</button></div>
                   </div>}
                 </div>
               )}
-              {staffAccess && member && (
+              {canManageRewards && member && (
                 <>
                   {staffRewardsError && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{staffRewardsError}</p>}
                   <section className="rounded-2xl border border-emerald-200 bg-emerald-50/60 p-4">
@@ -2750,7 +2779,9 @@ function GoldCardPortal({ token }) {
                   <p className="mt-2 text-indigo-900">{(rewards?.pointsBalance || 0).toLocaleString()} points remain on this member profile.</p>
                 </div>
               )}
-              {!staffAccess && <a href="/" className="block min-h-12 rounded-xl bg-emerald-900 px-4 py-3 text-center text-sm font-bold text-white hover:bg-emerald-800">Book your next session</a>}
+              <button type="button" onClick={bookAgain} disabled={isBookingAgain} className="block min-h-12 w-full rounded-xl bg-emerald-900 px-4 py-3 text-center text-sm font-bold text-white hover:bg-emerald-800 disabled:cursor-wait disabled:opacity-60">
+                {isBookingAgain ? 'Preparing your booking…' : 'Book again'}
+              </button>
             </div>
           )}
 
@@ -2771,7 +2802,7 @@ function GoldCardPortal({ token }) {
 
           {!staffAccess && <>
             <p className="text-center text-[11px] leading-5 text-slate-400">Your card link is private. Anyone who scans this card can see its rewards balance.</p>
-            <p className="text-center text-xs text-slate-500">Staff: <a href="/owner" className="font-semibold text-emerald-800 underline">sign in to the owner dashboard</a> on this device, then scan again.</p>
+            <p className="text-center text-xs text-slate-500">Staff: <a href={`/owner?returnTo=${encodeURIComponent(`/card/${token}`)}`} className="font-semibold text-emerald-800 underline">sign in to the staff dashboard</a> on this device to activate this card.</p>
           </>}
         </div>
       </section>
@@ -2786,7 +2817,22 @@ function trCardTitle(status, staffAccess) {
 }
 
 function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNewBooking, staffBooking = false }) {
+  const [goldCardBookingPrefill] = useState(() => {
+    if (typeof window === 'undefined') return null;
+    const storageKey = 'mtt_gold_card_booking_prefill';
+    try {
+      const saved = window.sessionStorage.getItem(storageKey);
+      window.sessionStorage.removeItem(storageKey);
+      const parsed = saved ? JSON.parse(saved) : null;
+      if (!parsed?.customer?.email || !parsed.customer.firstName || !parsed.customer.lastName) return null;
+      return parsed;
+    } catch {
+      return null;
+    }
+  });
+  const [goldCardRepeatBooking, setGoldCardRepeatBooking] = useState(false);
   const [step, setStep] = useState(1);
+  const goldCardPrefillApplied = useRef(false);
   const [nextSlotProceedPending, setNextSlotProceedPending] = useState(false);
   // Confirmation emails link to ?manage=1&ref=MTT-XXXXXX so customers land straight
   // on the cancel/reschedule form with their reference already filled in.
@@ -2839,7 +2885,12 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
     companyName: '',
     companyId: '',
     guestTwoName: '',
-    customer: { firstName: '', lastName: '', email: '', phone: '' },
+    customer: {
+      firstName: goldCardBookingPrefill?.customer?.firstName || '',
+      lastName: goldCardBookingPrefill?.customer?.lastName || '',
+      email: goldCardBookingPrefill?.customer?.email || '',
+      phone: goldCardBookingPrefill?.customer?.phone || '',
+    },
     intake: emptyPatientHistory(),
     paymentOption: 'deposit', // 'deposit' (flat $10 now, balance at clinic) or 'full'
     hotStoneAddOn: false,
@@ -2864,6 +2915,29 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
       return currentBranch === prev.branch ? prev : { ...prev, branch: currentBranch };
     });
   }, [branches]);
+
+  useEffect(() => {
+    const lastBooking = goldCardBookingPrefill?.lastBooking;
+    if (goldCardPrefillApplied.current || !goldCardBookingPrefill?.customer?.phone || !lastBooking || !branches.length || !services.length) return;
+    const branch = branches.find((item) => item.name === lastBooking.branchName);
+    const service = services.find((item) => item.name === lastBooking.serviceName && item.active !== false);
+    if (!branch || !service) return;
+    goldCardPrefillApplied.current = true;
+    setBookingData((previous) => ({
+      ...previous,
+      branch,
+      service,
+      therapist: null,
+      therapist2: null,
+      time: null,
+      customer: goldCardBookingPrefill.customer,
+      loyaltyOptIn: true,
+      intake: { ...previous.intake, historyMode: 'reuse', reuseExisting: true },
+    }));
+    setSelectedCategory(service.category || 'All');
+    setGoldCardRepeatBooking(true);
+    setStep(2);
+  }, [branches, services, goldCardBookingPrefill]);
 
 
   const categories = useMemo(() => bookingCategories(services), [services]);
@@ -3044,6 +3118,10 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
     }
   };
 
+  useEffect(() => {
+    if (goldCardBookingPrefill?.customer?.email) void checkMembershipEligibility();
+  }, [goldCardBookingPrefill]);
+
   const updateIntake = (field, val) => {
     setBookingData(prev => ({
       ...prev,
@@ -3073,8 +3151,10 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
   useEffect(() => {
     if (!nextSlotProceedPending || therapistAvailability.loading) return;
     setNextSlotProceedPending(false);
-    if (!therapistAvailability.error && validBookingTime) setStep(3);
-  }, [nextSlotProceedPending, therapistAvailability.loading, therapistAvailability.error, validBookingTime]);
+    if (!therapistAvailability.error && validBookingTime) {
+      setStep(goldCardRepeatBooking ? (collectPatientHistory ? 3 : 4) : 3);
+    }
+  }, [nextSlotProceedPending, therapistAvailability.loading, therapistAvailability.error, validBookingTime, goldCardRepeatBooking, collectPatientHistory]);
   useEffect(() => {
     if (!therapistAvailability.loading && !therapistAvailability.error && bookingData.time && !validBookingTime) {
       setBookingData((prev) => ({ ...prev, time: null }));
@@ -3390,7 +3470,7 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
           {[
             { num: 1, label: "Branch & Service" },
             { num: 2, label: "Therapist & Time" },
-            { num: 3, label: "Your Info" },
+            { num: 3, label: goldCardRepeatBooking ? "Consent" : "Your Info" },
             { num: 4, label: "Payment & Review" },
             { num: 5, label: "Confirmed" }
           ].map((s) => (
@@ -3535,6 +3615,7 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
           <div className="space-y-6">
             <div className="pt-4 border-b border-stone-200 pb-5">
               <h2 className="text-xl font-bold text-stone-900 mb-3">Select Date & Appointment Slot</h2>
+              {goldCardRepeatBooking && <p role="status" className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950">Rebooking {bookingData.service?.name} at {bookingData.branch?.name}. Your Gold member details are already filled in.</p>}
               <div className="flex flex-col sm:flex-row gap-4 mb-4">
                 <div className="w-full sm:w-1/2">
                   <label className="block text-xs font-semibold text-stone-700 mb-1">Date</label>
@@ -3715,20 +3796,20 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
             </div>
 
             <div className="flex justify-between pt-4">
-              <button
+              {!goldCardRepeatBooking && <button
                 type="button"
                 onClick={() => setStep(1)}
                 className="px-5 py-2.5 border border-stone-300 font-semibold rounded-xl text-stone-600 hover:bg-stone-100 transition"
               >
                 Back
-              </button>
+              </button>}
               <button
                 type="button"
                 disabled={!validBookingTime || therapistAvailability.loading || Boolean(therapistAvailability.error) || branchTherapists.length < (isCoupleService ? 2 : 1)}
-                onClick={() => setStep(3)}
+                onClick={() => setStep(goldCardRepeatBooking ? (collectPatientHistory ? 3 : 4) : 3)}
                 className="px-6 py-2.5 bg-emerald-800 text-white font-semibold rounded-xl hover:bg-emerald-900 disabled:opacity-40 disabled:cursor-not-allowed transition shadow-sm flex items-center"
               >
-                Enter Contact Details <ChevronRight className="w-4 h-4 ml-1" />
+                {goldCardRepeatBooking ? 'Continue' : 'Enter Contact Details'} <ChevronRight className="w-4 h-4 ml-1" />
               </button>
             </div>
           </div>
@@ -3737,7 +3818,7 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
         {/* STEP 3: Contact Details */}
         {((portalMode === 'book' && step === 3) || (portalMode === 'history' && historyBooking && !historySaved)) && (
           <div className="space-y-6">
-            {portalMode === 'book' && collectPatientHistory && (
+            {portalMode === 'book' && collectPatientHistory && !goldCardRepeatBooking && (
               <label className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
                 <input type="checkbox" checked={medicalHistorySkipped} onChange={(e) => updateIntake('historyMode', e.target.checked ? 'skip' : 'new')} className="mt-1" />
                 <span><strong>Skip medical history for now</strong><br />You must complete it before treatment. After booking, use “Medical history only” with your booking reference and email, or complete it at the clinic.</span>
@@ -3791,7 +3872,7 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
               </div>
             )}
             {(medicalHistorySkipped || bookingData.intake.preCollectionConsent) && <>
-            {portalMode === 'book' && <div>
+            {portalMode === 'book' && !goldCardRepeatBooking && <div>
               <h2 className="text-xl font-bold text-stone-900 mb-1">Contact Information</h2>
               <p className="text-xs text-stone-500 mb-4">No registration or password required</p>
 
@@ -3969,7 +4050,7 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
             {!medicalHistorySkipped && <div className="pt-4 border-t border-stone-200">
               <h2 className="text-xl font-bold text-stone-900 mb-1">Patient Health History</h2>
               <p className="text-xs text-stone-500 mb-4">Please complete this confidential form so we can provide treatment safely.</p>
-              {portalMode === 'book' && <button
+              {portalMode === 'book' && !goldCardRepeatBooking && <button
                 type="button"
                 onClick={() => setShowExistingPatientChoice(true)}
                 className="w-full text-left p-3 rounded-xl bg-blue-50 border border-blue-200 text-xs text-blue-900 hover:bg-blue-100"
@@ -4298,7 +4379,7 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
             <div className="flex justify-between pt-2">
               <button
                 type="button"
-                onClick={() => setStep(3)}
+                onClick={() => setStep(goldCardRepeatBooking ? (collectPatientHistory ? 3 : 2) : 3)}
                 disabled={isSubmitting}
                 className="px-5 py-2.5 border border-stone-300 font-semibold rounded-xl text-stone-600 hover:bg-stone-100 transition"
               >
@@ -4447,6 +4528,7 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
               <button
                 onClick={() => {
                   setStep(1);
+                  setGoldCardRepeatBooking(false);
                   setBookingData({
                     branch: branches[0],
                     service: null,
@@ -5541,7 +5623,12 @@ function AdminPortal({
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || 'Unable to onboard member.');
       const platinumNextStep = data.member.membershipType === 'platinum' && !newLoyaltyMember.initialTopUpPaid ? message(" The company request is pending; use the member row to record the top-up after payment is confirmed.") : newLoyaltyMember.initialTopUpPaid ? message(" {value0} prepaid hours were added after confirming payment.", { value0: Number(data.hoursBalance).toFixed(2) }) : '';
-      setLoyaltyNotice(message("{value0}{value1}", { value0: data.emailSent ? message("Membership saved and eligibility details emailed to {value0}.", { value0: data.member.email }) : message("Membership saved, but the email could not be sent: {value0}", { value0: (data.emailError || message("check Gmail configuration and retry.")) }), value1: platinumNextStep }));
+      const membershipEmailNotice = data.emailSent
+        ? data.member.membershipType === 'gold' && data.goldCard
+          ? message("Gold membership and digital card {value0} emailed to {value1}.", { value0: data.goldCard.cardId, value1: data.member.email })
+          : message("Membership saved and eligibility details emailed to {value0}.", { value0: data.member.email })
+        : message("Membership saved, but the email could not be sent: {value0}", { value0: (data.emailError || message("check Gmail configuration and retry.")) });
+      setLoyaltyNotice(message("{value0}{value1}", { value0: membershipEmailNotice, value1: platinumNextStep }));
       setNewLoyaltyMember({ name: '', email: '', phone: '', membershipType: 'gold', organization: '', companyId: '', companyContactEmail: '', paidThrough: '', initialTopUpPaid: false, isPrimaryOwner: false });
       setLoyaltyOnboardingSearch('');
       await loadLoyaltyDashboard();
@@ -9024,7 +9111,7 @@ function AdminPortal({
               <section className="space-y-4 rounded-2xl border border-amber-200 bg-amber-50/50 p-5 shadow-sm sm:p-6">
                 <div>
                   <h3 className="text-base font-semibold text-amber-950">{tr("Gold card QR links")}</h3>
-                  <p className="mt-1 text-xs leading-5 text-slate-600">{tr("Generate from the live owner dashboard. Customers see a read-only rewards balance; signed-in owners can activate cards, view profiles and mark lost cards. Gold benefits require valid paid dates.")}</p>
+                  <p className="mt-1 text-xs leading-5 text-slate-600">{tr("Scan a preprinted card with a signed-in staff device to open its activation form; its card ID is filled automatically. New Gold enrollments receive their digital card by email. Customers can view a read-only rewards balance; Gold benefits require valid paid dates.")}</p>
                 </div>
                 {goldCardsError && <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">{tr(goldCardsError)}</p>}
                 {goldCardsNotice && <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">{tr(goldCardsNotice)}</p>}
@@ -9046,7 +9133,7 @@ function AdminPortal({
                 </div>
               </section>
 
-              <form onSubmit={onboardLoyaltyMember} className="space-y-4 rounded-2xl border border-indigo-200 bg-white p-5 shadow-sm sm:p-6">
+              <form id="gold-card-onboarding" onSubmit={onboardLoyaltyMember} className="scroll-mt-24 space-y-4 rounded-2xl border border-indigo-200 bg-white p-5 shadow-sm sm:p-6">
                 <div><h3 className="text-base font-semibold text-slate-900">{tr("Onboard a member")}</h3><MobileHelp><p className="mt-1 text-xs leading-5 text-slate-500">{tr("Find a recent customer by name, email or phone. For Platinum, use the employee's work email, add the company and ID, then optionally confirm the initial payment and add the configured hours in this same step.")}</p></MobileHelp></div>
                 <div className="relative max-w-xl">
                   <label className="relative block">
@@ -10144,7 +10231,23 @@ function AdminPortal({
                     <div className="flex flex-wrap gap-2">
                       <button type="button" disabled={Boolean(cancellingBookingId)} onClick={() => openBookingEditor(booking)} className="rounded-lg border border-emerald-300 px-3 py-2 text-xs font-bold text-emerald-900 disabled:opacity-50">{tr("Edit booking")}</button>
                       <button type="button" onClick={() => bookAgain(booking)} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-emerald-800 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-900"><RotateCcw aria-hidden="true" className="h-4 w-4" />{tr("Book again")}</button>
-                      {dashboardUser.role === 'owner' && !goldMembershipRequested && <EnrollGold name={booking.customerName || ''} email={(booking.email || '').trim().toLowerCase()} phone={booking.phone || ''} durationMonths={Number(loyaltySettings.membershipPlans.gold.durationMonths) || 2} />}
+                      {dashboardUser.role === 'owner' && !goldMembershipRequested && <EnrollGold
+                        name={booking.customerName || ''}
+                        email={(booking.email || '').trim().toLowerCase()}
+                        phone={booking.phone || ''}
+                        durationMonths={Number(loyaltySettings.membershipPlans.gold.durationMonths) || 2}
+                        onEnrolled={(result) => {
+                          const cardId = result.goldCard?.cardId ? ` (${result.goldCard.cardId})` : '';
+                          setLoyaltyNotice(result.emailSent
+                            ? `Gold member enrolled${cardId}; digital card emailed to ${booking.email}.`
+                            : `Gold member enrolled${cardId}, but the card email failed: ${result.emailError || 'check Gmail configuration and retry.'}`);
+                          setSelectedCalendarEvent(null);
+                          setActiveTab('loyalty');
+                          window.setTimeout(() => {
+                            document.getElementById('gold-card-onboarding')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                          }, 0);
+                        }}
+                      />}
                       {['owner', 'branch_manager', 'branch_receptionist'].includes(dashboardUser.role) && !['Cancelled', 'Completed', 'No Show'].includes(booking.status) && (
                         <button type="button" disabled={Boolean(cancellingBookingId)} onClick={() => cancelCalendarAppointment(booking)} className="rounded-lg border border-rose-300 px-3 py-2 text-xs font-bold text-rose-800 hover:bg-rose-50 disabled:opacity-50">{tr(cancellingBookingId === booking.id ? "Cancelling..." : "Cancel appointment")}</button>
                       )}

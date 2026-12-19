@@ -1534,6 +1534,31 @@ async function claimLoyaltyGoldCard(token, email, claimedAt) {
   return Number(metadata.statistics?.query?.numDmlAffectedRows) === 1;
 }
 
+function createUniqueGoldCard(existingIds, existingTokens, createdAt) {
+  let cardId = '';
+  do {
+    cardId = `MTT-${crypto.randomBytes(6).readUIntBE(0, 6).toString().padStart(15, '0')}`;
+  } while (existingIds.has(cardId));
+  existingIds.add(cardId);
+
+  let token = '';
+  do {
+    token = crypto.randomBytes(32).toString('base64url');
+  } while (existingTokens.has(token));
+  existingTokens.add(token);
+  return { cardId, token, createdAt };
+}
+
+function getGoldCardUrl(req, token) {
+  if (!/^[A-Za-z0-9_-]{43}$/.test(String(token || ''))) {
+    throw new Error('Unable to create a valid Gold card link.');
+  }
+  const host = req.headers['x-forwarded-host'] || req.headers.host;
+  if (!host || /[\r\n/]/.test(host)) throw new Error('Unable to determine the public app address for the Gold card link.');
+  const protocol = req.headers['x-forwarded-proto'] === 'http' ? 'http' : 'https';
+  return `${protocol}://${host}/card/${token}`;
+}
+
 // Removes rows by spreadsheet row number and closes the resulting gaps so the
 // "array position + 1 === row number" contract holds for later reads.
 async function bqLoyaltyDeleteRows(title, rowNumbers) {
@@ -4511,7 +4536,7 @@ function escapeHtml(value) {
     .replace(/'/g, '&#39;');
 }
 
-async function sendFormattedLoyaltyEmail(gmail, { email, ccEmail, name, subject, businessName, heading, intro, details, note }) {
+async function sendFormattedLoyaltyEmail(gmail, { email, ccEmail, name, subject, businessName, heading, intro, details, note, actionUrl = '', actionLabel = '' }) {
   const recipient = normalizeLoyaltyEmail(email);
   if (!/^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(recipient)) {
     throw new Error('A valid loyalty member email is required for notifications.');
@@ -4522,11 +4547,14 @@ async function sendFormattedLoyaltyEmail(gmail, { email, ccEmail, name, subject,
   }
   const safeBusinessName = String(businessName || 'MY THAI THAI').replace(/[\r\n"]/g, '');
   const greeting = name ? `Hello ${name},` : 'Hello,';
-  const text = [greeting, '', intro, ...details.map(({ label, value }) => `${label}: ${value}`), '', note, '', safeBusinessName].join('\n');
+  const text = [greeting, '', intro, ...details.map(({ label, value }) => `${label}: ${value}`), ...(actionUrl ? ['', `${actionLabel || 'Open your membership'}: ${actionUrl}`] : []), '', note, '', safeBusinessName].join('\n');
   const detailRows = details.map(({ label, value }) =>
     `<tr><td style="padding:10px 0;border-bottom:1px solid #e8eeeb;color:#64716b">${escapeHtml(label)}</td><td align="right" style="padding:10px 0;border-bottom:1px solid #e8eeeb;color:#18251f;font-weight:600">${escapeHtml(value)}</td></tr>`,
   ).join('');
-  const html = `<!doctype html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>${escapeHtml(heading)}</title></head><body style="margin:0;background:#f3f5f4;padding:28px 12px;font-family:Arial,Helvetica,sans-serif;color:#18251f"><div style="display:none;max-height:0;overflow:hidden">${escapeHtml(intro)}</div><table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td align="center"><table role="presentation" width="600" cellspacing="0" cellpadding="0" style="max-width:600px;width:100%;background:#fff;border:1px solid #e2e9e5;border-radius:14px;overflow:hidden"><tr><td style="padding:26px 32px;background:#073d32;color:#fff"><p style="margin:0 0 8px;font-size:12px;letter-spacing:2px">${escapeHtml(safeBusinessName).toUpperCase()}</p><h1 style="margin:0;font-size:24px">${escapeHtml(heading)}</h1></td></tr><tr><td style="padding:28px 32px"><p style="margin:0 0 14px">${escapeHtml(greeting)}</p><p style="margin:0 0 20px;line-height:1.6">${escapeHtml(intro)}</p><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse">${detailRows}</table><p style="margin:22px 0 0;padding:14px;background:#f3f7f5;border-radius:8px;color:#5f6d66;font-size:13px;line-height:1.5">${escapeHtml(note)}</p></td></tr><tr><td style="padding:16px 32px;background:#f8faf9;color:#718078;font-size:12px">${escapeHtml(safeBusinessName)}</td></tr></table></td></tr></table></body></html>`;
+  const action = actionUrl
+    ? `<p style="margin:22px 0 0"><a href="${escapeHtml(actionUrl)}" style="display:inline-block;padding:12px 18px;border-radius:8px;background:#073d32;color:#fff;text-decoration:none;font-weight:700">${escapeHtml(actionLabel || 'Open your membership')}</a></p>`
+    : '';
+  const html = `<!doctype html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>${escapeHtml(heading)}</title></head><body style="margin:0;background:#f3f5f4;padding:28px 12px;font-family:Arial,Helvetica,sans-serif;color:#18251f"><div style="display:none;max-height:0;overflow:hidden">${escapeHtml(intro)}</div><table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td align="center"><table role="presentation" width="600" cellspacing="0" cellpadding="0" style="max-width:600px;width:100%;background:#fff;border:1px solid #e2e9e5;border-radius:14px;overflow:hidden"><tr><td style="padding:26px 32px;background:#073d32;color:#fff"><p style="margin:0 0 8px;font-size:12px;letter-spacing:2px">${escapeHtml(safeBusinessName).toUpperCase()}</p><h1 style="margin:0;font-size:24px">${escapeHtml(heading)}</h1></td></tr><tr><td style="padding:28px 32px"><p style="margin:0 0 14px">${escapeHtml(greeting)}</p><p style="margin:0 0 20px;line-height:1.6">${escapeHtml(intro)}</p><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse">${detailRows}</table>${action}<p style="margin:22px 0 0;padding:14px;background:#f3f7f5;border-radius:8px;color:#5f6d66;font-size:13px;line-height:1.5">${escapeHtml(note)}</p></td></tr><tr><td style="padding:16px 32px;background:#f8faf9;color:#718078;font-size:12px">${escapeHtml(safeBusinessName)}</td></tr></table></td></tr></table></body></html>`;
   const boundary = `loyalty_${crypto.randomBytes(12).toString('hex')}`;
   const encode = (value) => Buffer.from(value).toString('base64').match(/.{1,76}/g).join('\r\n');
   const raw = [
@@ -4600,6 +4628,9 @@ async function sendMembershipEmail(gmail, member, settings, businessProfile, eve
         { label: 'Benefits after verification/payment', value: `${settings.membershipPlans.platinum.discountPercent}% off services and $${settings.membershipPlans.platinum.hotStoneDiscount.toFixed(2)} off Hot Stone add-ons` },
       ]
       : [{ label: title, value: details }];
+  if (type === 'gold' && member.goldCardId) {
+    emailDetails.push({ label: 'Gold card ID', value: member.goldCardId });
+  }
   await sendFormattedLoyaltyEmail(gmail, {
     email: member.email,
     ccEmail: ['welcome', 'topup'].includes(event) && type === 'platinum' ? companyContactEmail : '',
@@ -4610,6 +4641,8 @@ async function sendMembershipEmail(gmail, member, settings, businessProfile, eve
     intro,
     details: emailDetails,
     note: 'Membership and top-up payments are recorded by the business and are not automatically charged. Contact the clinic if any details need correction.',
+    actionUrl: type === 'gold' ? member.goldCardUrl || '' : '',
+    actionLabel: type === 'gold' ? 'Open your digital Gold card' : '',
   });
 }
 
@@ -5360,14 +5393,14 @@ export default async function handler(req, res) {
     const packageViews = ['packages', 'package-register', 'package-redeem', 'package-customer-search'];
     const historyViews = ['booking-history-preview', 'clear-booking-history'];
     const wixCalendarViews = ['wix-calendar-sync'];
-    const validGetViews = ['', 'calendar', 'patient-history', 'appointment-notes', 'business-profile', 'business-name', 'square-config', 'google-reviews', 'branches', 'services', 'therapists', 'staff-work-schedule', 'available-therapists', 'google-ads-report', 'loyalty-program', 'loyalty-dashboard', 'loyalty-eligibility', 'loyalty-gold-cards', 'loyalty-card', 'therapist-dashboard', 'therapist-session', 'unsubscribe', 'company-portal', 'company-join', 'find-booking', 'availability', 'unavailability', 'appointment-config-status', 'campaign-log', 'campaign-audience-options', 'review-request-audience', 'appointment-alerts-audience', 'confirm-attendance', 'therapist-accounts', 'wix-contacts', 'dashboard-users'];
+    const validGetViews = ['', 'calendar', 'patient-history', 'appointment-notes', 'business-profile', 'business-name', 'square-config', 'google-reviews', 'branches', 'services', 'therapists', 'staff-work-schedule', 'available-therapists', 'google-ads-report', 'loyalty-program', 'loyalty-dashboard', 'loyalty-eligibility', 'loyalty-gold-cards', 'loyalty-card', 'loyalty-card-booking', 'therapist-dashboard', 'therapist-session', 'unsubscribe', 'company-portal', 'company-join', 'find-booking', 'availability', 'unavailability', 'appointment-config-status', 'campaign-log', 'campaign-audience-options', 'review-request-audience', 'appointment-alerts-audience', 'confirm-attendance', 'therapist-accounts', 'wix-contacts', 'dashboard-users'];
     if (req.method === 'GET' && !validGetViews.includes(view) && !['review-request-reply', 'customer-communications', 'booking-notifications', 'booking-activity', 'therapist-name-merge', 'customer-search', 'customer-statement', 'wix-contacts-import', 'wix-bookings-import', ...packageViews, ...historyViews, ...wixCalendarViews].includes(view)) {
       return res.status(404).json({ message: 'Unknown booking view' });
     }
     const ownerOnlyRequest =
       ['therapist-name-merge', 'wix-contacts', 'wix-contacts-import', 'wix-bookings-import', ...packageViews, ...historyViews, ...wixCalendarViews].includes(view) ||
       (req.method === 'GET' && ['patient-history', 'appointment-notes', 'business-profile', 'appointment-config-status', 'google-ads-report', 'loyalty-dashboard', 'loyalty-gold-cards', 'google-reviews', 'unavailability', 'campaign-log', 'campaign-audience-options', 'review-request-audience', 'therapist-accounts'].includes(view)) ||
-      ['business-profile', 'appointment-config-migrate', 'dashboard-user', 'dashboard-user-update', 'dashboard-user-status', 'dashboard-user-password', 'therapist-account-status', 'complete-booking-details', 'delete-booking', 'delete-patient-history', 'appointment-note', 'campaign-audience', 'campaign-generate', 'campaign-send', 'loyalty-settings', 'loyalty-migrate', 'loyalty-member', 'loyalty-gold-cards', 'loyalty-gold-card-lost', 'loyalty-remove-member', 'loyalty-remove-company', 'loyalty-clear-ledger', 'loyalty-payment', 'loyalty-topup', 'loyalty-award', 'loyalty-redeem', 'company-portal-link', 'unavailability-delete', 'review-request-send', 'branches-migrate'].includes(view) ||
+      ['business-profile', 'appointment-config-migrate', 'dashboard-user', 'dashboard-user-update', 'dashboard-user-status', 'dashboard-user-password', 'therapist-account-status', 'complete-booking-details', 'delete-booking', 'delete-patient-history', 'appointment-note', 'campaign-audience', 'campaign-generate', 'campaign-send', 'loyalty-settings', 'loyalty-migrate', 'loyalty-gold-cards', 'loyalty-gold-card-lost', 'loyalty-remove-member', 'loyalty-remove-company', 'loyalty-clear-ledger', 'loyalty-payment', 'loyalty-topup', 'loyalty-award', 'loyalty-redeem', 'company-portal-link', 'unavailability-delete', 'review-request-send', 'branches-migrate'].includes(view) ||
       (req.method === 'POST' && ['branches', 'services', 'therapists', 'unavailability'].includes(view));
     if (ownerOnlyRequest) res.setHeader('Cache-Control', 'no-store');
     const dashboardSession = await getOwnerSession(req);
@@ -5450,6 +5483,16 @@ export default async function handler(req, res) {
     }
     if (ownerOnlyRequest && dashboardSession?.role !== 'owner') {
       return res.status(dashboardSession ? 403 : 401).json({ message: dashboardSession ? 'Owner role required' : 'Dashboard sign-in required' });
+    }
+    if (view === 'loyalty-member' && req.method === 'POST') {
+      res.setHeader('Cache-Control', 'no-store');
+      if (dashboardSession?.role !== 'owner') {
+        const isScannedGoldCardClaim = req.body?.membershipType === 'gold' &&
+          /^[A-Za-z0-9_-]{43}$/.test(String(req.body?.goldCardToken || '').trim());
+        if (!dashboardSession || !['branch_manager', 'branch_receptionist'].includes(dashboardSession.role) || !isScannedGoldCardClaim) {
+          return res.status(dashboardSession ? 403 : 401).json({ message: dashboardSession ? 'Owner role required unless claiming a scanned Gold card.' : 'Dashboard sign-in required' });
+        }
+      }
     }
     if (
       view === 'dashboard-users'
@@ -7220,11 +7263,14 @@ export default async function handler(req, res) {
       const card = cardRows.slice(1).find((row) => row[1] === token);
       if (!card) return res.status(404).json({ message: 'This loyalty card was not found.' });
       const status = card[5] || (card[3] ? 'active' : 'unassigned');
-      const staffAccess = dashboardSession?.role === 'owner';
+      const staffAccess = ['owner', 'branch_manager', 'branch_receptionist'].includes(dashboardSession?.role);
+      const canManageRewards = dashboardSession?.role === 'owner';
       if (status === 'unassigned' || (status === 'lost' && !staffAccess)) {
         return res.status(200).json({
           access: staffAccess ? 'staff' : 'public',
           card: { cardId: card[0], status },
+          canManageRewards,
+          canMarkLost: canManageRewards,
         });
       }
       const email = normalizeLoyaltyEmail(card[4]);
@@ -7250,6 +7296,8 @@ export default async function handler(req, res) {
       return res.status(200).json({
         access: staffAccess ? 'staff' : 'public',
         card: { cardId: card[0], status },
+        canManageRewards,
+        canMarkLost: canManageRewards,
         rewards: {
           pointsBalance,
           pointsPerSession: settings.pointsPerSession,
@@ -7258,6 +7306,40 @@ export default async function handler(req, res) {
         },
         membership,
         ...(staffAccess ? { member: { name: member[1] || '', email, phone: member[2] || '' } } : {}),
+      });
+    }
+
+    if (req.method === 'GET' && view === 'loyalty-card-booking') {
+      res.setHeader('Cache-Control', 'no-store');
+      const token = String(req.query?.token || '').trim();
+      if (!/^[A-Za-z0-9_-]{43}$/.test(token)) {
+        return res.status(400).json({ message: 'This loyalty card link is invalid.' });
+      }
+      await ensureLoyaltyTables();
+      const cardRows = (await bqLoyaltyValuesGet('LoyaltyGoldCards!A:F')).data.values || [];
+      const card = cardRows.slice(1).find((row) => row[1] === token);
+      const status = card?.[5] || (card?.[3] ? 'active' : 'unassigned');
+      if (!card || status !== 'active') {
+        return res.status(409).json({ message: 'Only an active Gold card can start a member booking.' });
+      }
+      const email = normalizeLoyaltyEmail(card[4]);
+      const memberRows = (await bqLoyaltyValuesGet('LoyaltyMembers!A:L')).data.values || [];
+      const member = memberRows.slice(1).find((row) => normalizeLoyaltyEmail(row[0]) === email);
+      if (!member) return res.status(404).json({ message: 'This card is not linked to an active member record.' });
+      const bookingRows = (await bqFetchBookingRows(getBigQueryClient())).data.values || [];
+      const previousBooking = bookingRows.slice(1)
+        .filter((row) =>
+          normalizeLoyaltyEmail(row[3]) === email &&
+          row[4] && row[5] &&
+          !/couple/i.test(String(row[5])) &&
+          !String(row[0] || '').startsWith('WIX-') &&
+          !['Cancelled', 'No Show'].includes(String(row[24] || '')),
+        )
+        .sort((first, second) => `${second[7]} ${normalizeBookingTime(second[8] || '')}`.localeCompare(`${first[7]} ${normalizeBookingTime(first[8] || '')}`))[0];
+      const [firstName = '', ...lastNameParts] = String(member[1] || previousBooking?.[1] || '').trim().split(/\s+/);
+      return res.status(200).json({
+        customer: { firstName, lastName: lastNameParts.join(' '), email, phone: member[2] || previousBooking?.[2] || '' },
+        lastBooking: previousBooking ? { branchName: previousBooking[4], serviceName: previousBooking[5] } : null,
       });
     }
 
@@ -7271,20 +7353,7 @@ export default async function handler(req, res) {
       const existingIds = new Set(cardRows.slice(1).map((row) => row[0]).filter(Boolean));
       const existingTokens = new Set(cardRows.slice(1).map((row) => row[1]).filter(Boolean));
       const createdAt = new Date().toISOString();
-      const cards = Array.from({ length: count }, () => {
-        let cardId = '';
-        do {
-          cardId = `MTT-${crypto.randomBytes(6).readUIntBE(0, 6).toString().padStart(15, '0')}`;
-        } while (existingIds.has(cardId));
-        existingIds.add(cardId);
-
-        let token = '';
-        do {
-          token = crypto.randomBytes(32).toString('base64url');
-        } while (existingTokens.has(token));
-        existingTokens.add(token);
-        return { cardId, token, createdAt };
-      });
+      const cards = Array.from({ length: count }, () => createUniqueGoldCard(existingIds, existingTokens, createdAt));
       await bqLoyaltyValuesAppend('LoyaltyGoldCards!A:F', cards.map((card) => [
         card.cardId, card.token, card.createdAt, '', '', 'unassigned',
       ]));
@@ -7365,18 +7434,23 @@ export default async function handler(req, res) {
       const settings = await getLoyaltySettings();
       if (!settings.enabled) return res.status(409).json({ message: 'The loyalty program is currently paused.' });
       await ensureLoyaltyTables();
+      const goldCardRows = membershipType === 'gold'
+        ? (await bqLoyaltyValuesGet('LoyaltyGoldCards!A:F')).data.values || []
+        : [];
       if (goldCardToken) {
-        const cardRows = (await bqLoyaltyValuesGet('LoyaltyGoldCards!A:F')).data.values || [];
-        const cardRow = cardRows.slice(1).find((row) => row[1] === goldCardToken);
+        const cardRow = goldCardRows.slice(1).find((row) => row[1] === goldCardToken);
         if (!cardRow) return res.status(404).json({ message: 'This Gold card was not found. Generate or check the card again.' });
         const cardStatus = cardRow[5] || (cardRow[3] ? 'active' : 'unassigned');
+        if (dashboardSession?.role !== 'owner' && cardStatus !== 'unassigned') {
+          return res.status(403).json({ message: 'Staff can only activate unassigned Gold cards.' });
+        }
         if (cardStatus === 'lost') {
           return res.status(409).json({ message: 'This Gold card is marked lost. Scan an unassigned replacement card instead.' });
         }
         if (cardStatus === 'active' && normalizeLoyaltyEmail(cardRow[4]) !== email) {
           return res.status(409).json({ message: 'This Gold card has already been assigned to another member.' });
         }
-        const memberAlreadyHasCard = cardRows.slice(1).some((row) =>
+        const memberAlreadyHasCard = goldCardRows.slice(1).some((row) =>
           row[1] !== goldCardToken &&
           (row[5] || (row[3] ? 'active' : 'unassigned')) === 'active' &&
           normalizeLoyaltyEmail(row[4]) === email,
@@ -7438,8 +7512,32 @@ export default async function handler(req, res) {
       } else {
         await bqLoyaltyValuesAppend('LoyaltyMembers!A:L', [values]);
       }
-      if (goldCardToken && !(await claimLoyaltyGoldCard(goldCardToken, email, now))) {
-        return res.status(409).json({ message: 'Another staff member assigned this Gold card at the same time. Refresh the card and member lists.' });
+      let assignedGoldCard = null;
+      if (membershipType === 'gold') {
+        if (goldCardToken) {
+          if (!(await claimLoyaltyGoldCard(goldCardToken, email, now))) {
+            return res.status(409).json({ message: 'Another staff member assigned this Gold card at the same time. Refresh the card and member lists.' });
+          }
+          const row = goldCardRows.slice(1).find((candidate) => candidate[1] === goldCardToken);
+          assignedGoldCard = { cardId: row[0], token: goldCardToken };
+        } else {
+          const existingCard = goldCardRows.slice(1).find((row) =>
+            (row[5] || (row[3] ? 'active' : 'unassigned')) === 'active' &&
+            normalizeLoyaltyEmail(row[4]) === email,
+          );
+          if (existingCard) {
+            assignedGoldCard = { cardId: existingCard[0], token: existingCard[1] };
+          } else {
+            const existingIds = new Set(goldCardRows.slice(1).map((row) => row[0]).filter(Boolean));
+            const existingTokens = new Set(goldCardRows.slice(1).map((row) => row[1]).filter(Boolean));
+            assignedGoldCard = createUniqueGoldCard(existingIds, existingTokens, now);
+            await bqLoyaltyValuesAppend('LoyaltyGoldCards!A:F', [[
+              assignedGoldCard.cardId, assignedGoldCard.token, now, now, email, 'active',
+            ]]);
+          }
+        }
+        member.goldCardId = assignedGoldCard.cardId;
+        member.goldCardUrl = getGoldCardUrl(req, assignedGoldCard.token);
       }
       if (membershipType === 'platinum' && isPrimaryOwner) {
         await demoteOtherPrimaryContacts(sheets, rows.slice(1), organization, email);
@@ -7500,7 +7598,10 @@ export default async function handler(req, res) {
           console.error('Company portal setup error:', error.message || error);
         }
       }
-      return res.status(200).json({ member, emailSent, emailError, hoursBalance, companyPortalUrl });
+      return res.status(200).json({
+        member, emailSent, emailError, hoursBalance, companyPortalUrl,
+        goldCard: assignedGoldCard ? { cardId: assignedGoldCard.cardId, url: member.goldCardUrl } : null,
+      });
     }
 
     if (req.method === 'POST' && view === 'loyalty-remove-member') {

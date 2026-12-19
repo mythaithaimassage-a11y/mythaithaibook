@@ -52,11 +52,12 @@ test('public navigation is separate while sign-in gates and staff walk-in workfl
   assert.match(app, /onNavigateToBookingPortal=\{\(\) => \{ setStaffBooking\(true\); setViewMode\('customer'\); \}\}/);
 });
 
-test('Gold card CSV uses privacy-limited card pages and owner-only member operations', async () => {
+test('Gold cards require staff activation, email digital cards, and support repeat booking', async () => {
   const [app, api] = await Promise.all([
     readFile(new URL('../src/App.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../api/booking.js', import.meta.url), 'utf8'),
   ]);
+  const enrollGold = await readFile(new URL('../src/EnrollGold.tsx', import.meta.url), 'utf8');
   assert.match(app, /Card_URL: `\$\{window\.location\.origin\}\/card\/\$\{encodeURIComponent\(card\.token\)\}/);
   assert.match(app, /\\\/card\\\/\(\[A-Za-z0-9_-\]\{43\}\)\\\/\?/);
   assert.match(app, /if \(cardToken\) \{\s*return <GoldCardPortal token=\{cardToken\} \/>;/);
@@ -65,9 +66,19 @@ test('Gold card CSV uses privacy-limited card pages and owner-only member operat
   assert.match(api, /'loyalty-gold-cards', 'google-reviews'/);
   assert.match(api, /goldCardToken && \(membershipType !== 'gold'/);
   assert.match(api, /claimLoyaltyGoldCard\(goldCardToken, email, now\)/);
-  assert.match(api, /const staffAccess = dashboardSession\?\.role === 'owner'/);
+  assert.match(api, /const staffAccess = \['owner', 'branch_manager', 'branch_receptionist'\]\.includes\(dashboardSession\?\.role\)/);
+  assert.match(api, /const isScannedGoldCardClaim = req\.body\?\.membershipType === 'gold'/);
+  assert.match(api, /Staff can only activate unassigned Gold cards\./);
   assert.match(api, /\.\.\.\(staffAccess \? \{ member: \{ name: member\[1\]/);
+  assert.match(api, /getGoldCardUrl\(req, assignedGoldCard\.token\)/);
+  assert.match(api, /actionUrl: type === 'gold' \? member\.goldCardUrl/);
+  assert.match(api, /view === 'loyalty-card-booking'/);
+  assert.match(api, /lastBooking: previousBooking \? \{ branchName: previousBooking\[4\], serviceName: previousBooking\[5\] \}/);
   assert.match(api, /view === 'loyalty-gold-card-lost'/);
+  assert.match(app, /returnTo=\$\{encodeURIComponent\(`\/card\/\$\{token\}`\)\}/);
+  assert.match(app, /mtt_gold_card_booking_prefill/);
+  assert.match(app, /setStep\(goldCardRepeatBooking \? \(collectPatientHistory \? 3 : 4\) : 3\)/);
+  assert.match(enrollGold, /onEnrolled\?\.\(data\)/);
   assert.match(app, /fetch\('\x2Fapi\x2Fbooking\?view=loyalty-dashboard'/);
   assert.match(app, /view=loyalty-award/);
   assert.match(app, /view=loyalty-redeem/);
