@@ -3214,6 +3214,12 @@ function validateLoyaltySettings(input) {
   const goldInput = membershipPlansInput.gold || DEFAULT_LOYALTY_SETTINGS.membershipPlans.gold;
   const platinumInput = membershipPlansInput.platinum || DEFAULT_LOYALTY_SETTINGS.membershipPlans.platinum;
   const silverInput = membershipPlansInput.silver || DEFAULT_LOYALTY_SETTINGS.membershipPlans.silver;
+  const legacyRedemptionPercent = input?.redemptionDiscountPercent ?? input?.redemptionValue;
+  const hasLegacyHundredPointReward = Number(input?.redemptionPoints) === 100 && (
+    legacyRedemptionPercent == null ||
+    String(legacyRedemptionPercent).trim() === '' ||
+    Number(legacyRedemptionPercent) === 5
+  );
   const hasLegacyDefaults = (
     Number(input?.pointsPerDollar) === 10 &&
     Number(input?.firstSessionMultiplier) === 5 &&
@@ -3223,11 +3229,7 @@ function validateLoyaltySettings(input) {
     Number(input?.pointsPerDollar) === 1 &&
     Number(input?.redemptionPoints) === 100 &&
     Number(input?.redemptionValue) === 5
-  ) || (
-    Number(input?.pointsPerSession) === 100 &&
-    Number(input?.redemptionPoints) === 100 &&
-    Number(input?.redemptionDiscountPercent) === 5
-  );
+  ) || hasLegacyHundredPointReward;
   const hasLegacyGoldFee = Number(goldInput.monthlyFee) === 39 && goldInput.durationMonths == null;
   const settings = {
     enabled: input?.enabled !== false,
@@ -4552,8 +4554,8 @@ async function sendMembershipEmail(gmail, member, settings, businessProfile, eve
         ? `Your Platinum company membership has been recorded for ${member.organization || 'your company'}${member.companyId ? ` (company ID ${member.companyId})` : ''}. Each confirmed $${settings.membershipPlans.platinum.topUpPrice} top-up adds ${settings.membershipPlans.platinum.includedHours} prepaid hours. Active benefits include ${settings.membershipPlans.platinum.discountPercent}% off services and $${settings.membershipPlans.platinum.hotStoneDiscount} off each Hot Stone add-on. The owner must confirm each top-up payment before hours are added.`
         : type === 'gold'
           ? member.paidThrough
-            ? `Your Gold membership is active${member.paidFrom ? ` from ${member.paidFrom}` : ''} through ${member.paidThrough}. The plan is $${planFee.toFixed(2)} for ${plan.durationMonths} months and includes ${discountPercent}% off sessions, plus Standard rewards.`
-            : `Your Gold program request has been recorded. There is no charge now. The standard plan is $${planFee.toFixed(2)} for ${plan.durationMonths} months and includes ${discountPercent}% off sessions while active, plus Standard rewards. Your Gold dates and activation will be managed by the clinic.`
+            ? `Your Gold membership is active${member.paidFrom ? ` from ${member.paidFrom}` : ''} through ${member.paidThrough}. The plan is $${planFee.toFixed(2)} for ${plan.durationMonths} months and includes unlimited sessions at ${discountPercent}% off each while active, plus Standard rewards.`
+            : `Your Gold program request has been recorded. There is no charge now. The standard plan is $${planFee.toFixed(2)} for ${plan.durationMonths} months and includes unlimited sessions at ${discountPercent}% off each while active, plus Standard rewards. Your Gold dates and activation will be managed by the clinic.`
           : `Your ${title} has been recorded. The monthly fee is $${planFee.toFixed(2)} and the benefit is ${discountPercent}% off services for up to ${settings.membershipPlans.silver.maxEmployees} employees at ${member.organization || 'your organization'}. Eligibility is active through ${member.paidThrough || 'only after an owner records payment'}.`;
   const isTopUp = event === 'topup';
   const isPayment = event === 'payment';
