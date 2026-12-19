@@ -2739,10 +2739,7 @@ function GoldCardPortal({ token, branches, services, therapists, sheetsWebhookUr
             <p className="text-center text-[11px] leading-5 text-slate-500">This page is read-only. Staff confirms visits and records rewards in the clinic.</p>
           )}
 
-          {!staffAccess && <>
-            <p className="text-center text-[11px] leading-5 text-slate-400">Your card link is private. Anyone who scans this card can see its rewards balance.</p>
-            <p className="text-center text-xs text-slate-500">Staff: <a href={`/owner?returnTo=${encodeURIComponent(`/card/${token}`)}`} className="font-semibold text-emerald-800 underline">sign in to the staff dashboard</a> on this device to activate this card.</p>
-          </>}
+          {!staffAccess && <p className="text-center text-[11px] leading-5 text-slate-400">Your card link is private. Anyone who scans this card can see its rewards balance.</p>}
         </div>
       </section>
       {bookingPrefill && (

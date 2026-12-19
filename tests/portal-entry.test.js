@@ -76,7 +76,9 @@ test('Gold cards require staff activation, email digital cards, and support repe
   assert.match(api, /view === 'loyalty-card-booking'/);
   assert.match(api, /lastBooking: previousBooking \? \{ branchName: previousBooking\[4\], serviceName: previousBooking\[5\] \}/);
   assert.match(api, /view === 'loyalty-gold-card-lost'/);
-  assert.match(app, /returnTo=\$\{encodeURIComponent\(`\/card\/\$\{token\}`\)\}/);
+  assert.match(goldCardPortal, /card\?\.status === 'unassigned' && staffAccess && \(\s*<form onSubmit=\{onboardMember\}/);
+  assert.match(goldCardPortal, /This card has not been linked yet\. Please ask reception to activate it\./);
+  assert.doesNotMatch(goldCardPortal, /sign in to the staff dashboard|\/owner\?returnTo=/);
   assert.match(goldCardPortal, /setBookingPrefill\(result\)/);
   assert.match(goldCardPortal, /goldCardBookingPrefill=\{bookingPrefill\}/);
   assert.doesNotMatch(goldCardPortal, /window\.location\.assign\('\/'\)|Mark card lost|Redeem Standard Rewards/);
