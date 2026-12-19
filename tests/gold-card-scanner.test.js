@@ -1,0 +1,219 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import test from 'node:test';
+import vm from 'node:vm';
+import React from 'react';
+import ts from 'typescript';
+
+const require = createRequire(import.meta.url);
+const token = 'A'.repeat(43);
+const cardUrl = `https://mythaithaibook.vercel.app/card/${token}`;
+const compile = (file) => ts.transpileModule(readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8'), {
+  fileName: file,
+  compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+}).outputText;
+const parseModule = { exports: {} };
+vm.runInNewContext(compile('gold-card-scan.ts'), { exports: parseModule.exports, URL });
+const { parseGoldCardLink } = parseModule.exports;
+
+function harness(file, options = {}) {
+  let cursor = 0;
+  let refCursor = 0;
+  const states = new Map(Object.entries(options.states || {}).map(([key, value]) => [Number(key), value]));
+  const refs = [];
+  const effects = [];
+  const hooks = {
+    ...React,
+    useState(initial) {
+      const index = cursor++;
+      if (!states.has(index)) states.set(index, typeof initial === 'function' ? initial() : initial);
+      return [states.get(index), (value) => states.set(index, typeof value === 'function' ? value(states.get(index)) : value)];
+    },
+    useRef(initial) {
+      const index = refCursor++;
+      if (!refs[index]) refs[index] = { current: initial };
+      return refs[index];
+    },
+    useEffect(effect) { effects.push(effect); },
+  };
+  const module = { exports: {} };
+  vm.runInNewContext(compile(file), {
+    exports: module.exports,
+    require(path) {
+      if (path === 'react') return hooks;
+      if (path === './localization') return { useTranslation: () => ({ translate: (text) => text }) };
+      if (path === './gold-card-scan') return parseModule.exports;
+      if (path === './GoldCardScanner') return { default: () => null };
+      if (path === 'jsqr') return { default: options.decode || (() => null) };
+      return require(path);
+    },
+    fetch: options.fetch || (() => { throw new Error('Unexpected request'); }),
+    window: options.window || { location: { origin: 'https://mythaithaibook.vercel.app' } },
+    navigator: options.navigator || {},
+    document: options.document || {},
+    URL, URLSearchParams, AbortController, DOMException, Error, setTimeout, clearTimeout,
+    setInterval: options.setInterval || setInterval, clearInterval: options.clearInterval || clearInterval,
+  });
+  return {
+    states, refs, effects,
+    render(props = {}) {
+      cursor = 0;
+      refCursor = 0;
+      effects.length = 0;
+      return module.exports.default(props);
+    },
+  };
+}
+
+function find(element, predicate) {
+  if (!element || typeof element !== 'object') return undefined;
+  if (Array.isArray(element)) return element.map((child) => find(child, predicate)).find(Boolean);
+  return predicate(element) ? element : find(element.props?.children, predicate);
+}
+
+function button(element, text) {
+  return find(element, (item) => item.type === 'button' && item.props.children === text);
+}
+
+test('only app card links and Canva QR links are accepted', () => {
+  assert.equal(parseGoldCardLink(cardUrl, 'https://mythaithaibook.vercel.app').token, token);
+  assert.equal(parseGoldCardLink(`https://preview.example/card/${token}`, 'https://preview.example').token, token);
+  assert.equal(parseGoldCardLink('https://www.canvaqr.com/example', 'https://mythaithaibook.vercel.app').kind, 'canva');
+  for (const value of [
+    'MTT-12345', `https://evil.example/card/${token}`, `https://mythaithaibook.vercel.app.evil.example/card/${token}`,
+    'https://www.canvaqr.com.evil.example/example', 'http://www.canvaqr.com/example',
+    `https://user@mythaithaibook.vercel.app/card/${token}`, 'https://mythaithaibook.vercel.app/card/invalid',
+  ]) assert.throws(() => parseGoldCardLink(value, 'https://mythaithaibook.vercel.app'));
+});
+
+test('enrollment sends the scanned card token and blocks submitting while scanning', async () => {
+  let request;
+  let enrolled;
+  const h = harness('EnrollGold.tsx', {
+    states: { 0: false, 1: true, 7: true },
+    fetch: async (url, options) => {
+      request = { url, body: JSON.parse(options.body) };
+      return { ok: true, json: async () => ({ emailSent: true }) };
+    },
+  });
+  const props = { name: 'Member', email: 'member@example.com', phone: '123', onEnrolled: (data) => { enrolled = data; } };
+  let tree = h.render(props);
+  let form = find(tree, (item) => item.type === 'form');
+  await form.props.onSubmit({ preventDefault() {} });
+  assert.equal(request, undefined);
+  const scanner = find(tree, (item) => typeof item.type === 'function' && item.props.onSelect);
+  scanner.props.onSelect({ cardId: 'MTT-123', token });
+  tree = h.render(props);
+  form = find(tree, (item) => item.type === 'form');
+  await form.props.onSubmit({ preventDefault() {} });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(request.url, '/api/booking?view=loyalty-member');
+  assert.equal(request.body.goldCardToken, token);
+  assert.equal(request.body.email, 'member@example.com');
+  assert.equal(enrolled.emailSent, true);
+});
+
+test('card lookup accepts only an unassigned card for signed-in staff', async () => {
+  for (const [access, status, expected] of [['staff', 'unassigned', true], ['public', 'unassigned', false], ['staff', 'active', false]]) {
+    let selected;
+    const h = harness('GoldCardScanner.tsx', {
+      states: { 0: false, 2: cardUrl },
+      fetch: async (url) => {
+        assert.match(url, /view=loyalty-card/);
+        return { ok: true, json: async () => ({ access, card: { status, cardId: 'MTT-123' } }) };
+      },
+    });
+    const props = { onSelect: (card) => { selected = card; }, onCancel() {} };
+    const tree = h.render(props);
+    await button(tree, 'Use card link').props.onClick();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(Boolean(selected), expected);
+    if (expected) assert.equal(selected.token, token);
+    else assert.ok(h.states.get(5));
+  }
+});
+
+test('camera scan stops camera tracks after a card is found or the scanner is closed', async () => {
+  let stopped = 0;
+  let selected;
+  const stream = { getTracks: () => [{ stop: () => { stopped += 1; } }] };
+  const video = { srcObject: null, play: async () => {}, readyState: 2, videoWidth: 640, videoHeight: 480 };
+  const canvas = { width: 0, height: 0, getContext: () => ({ drawImage() {}, getImageData: () => ({ data: new Uint8ClampedArray(4), width: 1, height: 1 }) }) };
+  const h = harness('GoldCardScanner.tsx', {
+    navigator: { mediaDevices: { getUserMedia: async () => stream } },
+    document: { createElement: () => canvas },
+    decode: () => ({ data: cardUrl }),
+    fetch: async () => ({ ok: true, json: async () => ({ access: 'staff', card: { status: 'unassigned', cardId: 'MTT-123' } }) }),
+  });
+  const tree = h.render({ onSelect: (card) => { selected = card; }, onCancel() {} });
+  find(tree, (item) => item.type === 'video').ref.current = video;
+  const cleanup = h.effects[1]();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(selected.cardId, 'MTT-123');
+  cleanup();
+  assert.equal(stopped, 1);
+});
+
+test('a late camera permission grant is stopped after closing the scanner', async () => {
+  let grant;
+  let stopped = 0;
+  const h = harness('GoldCardScanner.tsx', {
+    navigator: { mediaDevices: { getUserMedia: () => new Promise((resolve) => { grant = resolve; }) } },
+  });
+  h.render({ onSelect() {}, onCancel() {} });
+  const cleanup = h.effects[1]();
+  await new Promise((resolve) => setImmediate(resolve));
+  cleanup();
+  grant({ getTracks: () => [{ stop: () => { stopped += 1; } }] });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(stopped, 1);
+});
+
+test('denied camera access is reported and leaves manual entry available', async () => {
+  const h = harness('GoldCardScanner.tsx', {
+    navigator: { mediaDevices: { getUserMedia: async () => { throw Object.assign(new Error('Denied'), { name: 'NotAllowedError' }); } } },
+  });
+  const props = { onSelect() {}, onCancel() {} };
+  h.render(props);
+  h.effects[1]();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(h.states.get(5), /Camera permission was denied/);
+  assert.ok(find(h.render(props), (item) => item.type === 'input' && item.props.type === 'url'));
+});
+
+test('Canva card links return through a separate window before card validation', async () => {
+  let tick;
+  let selected;
+  const popup = {
+    closed: false,
+    opener: {},
+    location: { href: 'about:blank', origin: 'null', pathname: '', replace(url) { this.href = url; } },
+    close() { this.closed = true; },
+  };
+  const h = harness('GoldCardScanner.tsx', {
+    states: { 0: false, 2: 'https://www.canvaqr.com/example' },
+    window: { location: { origin: 'https://mythaithaibook.vercel.app' }, open: () => popup },
+    setInterval: (callback) => { tick = callback; return 1; },
+    clearInterval() {},
+    fetch: async () => ({ ok: true, json: async () => ({ access: 'staff', card: { status: 'unassigned', cardId: 'MTT-123' } }) }),
+  });
+  const props = { onSelect: (card) => { selected = card; }, onCancel() {} };
+  let tree = h.render(props);
+  button(tree, 'Use card link').props.onClick();
+  tree = h.render(props);
+  button(tree, 'Open Canva card link').props.onClick();
+  assert.equal(popup.opener, null);
+  assert.equal(popup.location.href, 'https://www.canvaqr.com/example');
+  h.render(props);
+  const cleanup = h.effects[2]();
+  popup.location = { get href() { throw new DOMException('Cross-origin', 'SecurityError'); } };
+  tick();
+  assert.equal(h.states.get(4), true);
+  popup.location = { href: cardUrl, origin: 'https://mythaithaibook.vercel.app', pathname: `/card/${token}` };
+  tick();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(selected.cardId, 'MTT-123');
+  assert.equal(popup.closed, true);
+  cleanup();
+});
