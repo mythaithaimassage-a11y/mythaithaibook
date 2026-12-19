@@ -2894,6 +2894,10 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
     const bookingServiceName = hotStoneSelected
       ? `${bookingData.service.name} + ${hotStoneAddOnService.name}`
       : bookingData.service.name;
+    const shouldEnrollLoyalty = loyaltyProgram?.enabled === true ||
+      bookingData.loyaltyOptIn ||
+      bookingData.goldEnrollmentRequested ||
+      bookingData.platinumEnrollment;
 
     const payloadForSheets = {
       id: code,
@@ -2901,7 +2905,7 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
       phone: bookingData.customer.phone,
       email: bookingData.customer.email,
       marketingOptIn: bookingData.marketingOptIn,
-      loyaltyOptIn: bookingData.loyaltyOptIn || bookingData.goldEnrollmentRequested,
+      loyaltyOptIn: shouldEnrollLoyalty,
       goldEnrollmentRequested: bookingData.goldEnrollmentRequested,
       platinumEnrollment: bookingData.platinumEnrollment,
       companyName: bookingData.companyName,
@@ -2945,13 +2949,12 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
 
     // Use the Vercel route by default; retain support for a configured webhook.
     const syncResult = await sendBookingToGoogleSheets(
-      bookingData.marketingOptIn || bookingData.loyaltyOptIn || bookingData.goldEnrollmentRequested || bookingData.platinumEnrollment || membershipBenefit ? '' : sheetsWebhookUrl,
+      bookingData.marketingOptIn || shouldEnrollLoyalty || membershipBenefit ? '' : sheetsWebhookUrl,
       payloadForSheets,
     );
     const syncSuccess = syncResult.success;
     setLoyaltyCompanyEmailNotified(syncResult.loyaltyCompanyEmailNotified === true);
-    const hasLoyaltyRequest = bookingData.loyaltyOptIn || bookingData.goldEnrollmentRequested || bookingData.platinumEnrollment;
-    if (!syncSuccess || syncResult.emailSent === false || syncResult.patientHistorySaved === false || (bookingData.marketingOptIn && syncResult.marketingConsentSaved === false) || (hasLoyaltyRequest && syncResult.loyaltyEnrollmentSaved === false) || (hasLoyaltyRequest && syncResult.loyaltyEnrollmentEmailSent === false)) {
+    if (!syncSuccess || syncResult.emailSent === false || syncResult.patientHistorySaved === false || (bookingData.marketingOptIn && syncResult.marketingConsentSaved === false) || (shouldEnrollLoyalty && syncResult.loyaltyEnrollmentSaved === false) || (shouldEnrollLoyalty && syncResult.loyaltyEnrollmentEmailSent === false)) {
       setSheetsSyncReason(syncResult.reason || syncResult.emailReason || syncResult.patientHistoryReason || syncResult.marketingConsentReason || syncResult.loyaltyEnrollmentReason || syncResult.loyaltyEnrollmentEmailError || 'The booking sync failed.');
     }
 
@@ -2976,7 +2979,7 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
     onNewBooking(newRecord);
     setBookingData(prev => ({ ...prev, confirmationCode: code }));
     setSheetsSyncStatus(syncSuccess
-      ? (syncResult.emailSent === false ? 'email_failed' : (syncResult.patientHistorySaved === false ? 'patient_history_failed' : (bookingData.marketingOptIn && syncResult.marketingConsentSaved === false ? 'marketing_consent_failed' : (hasLoyaltyRequest && (syncResult.loyaltyEnrollmentSaved === false || syncResult.loyaltyEnrollmentEmailSent === false) ? 'loyalty_enrollment_failed' : 'success'))))
+      ? (syncResult.emailSent === false ? 'email_failed' : (syncResult.patientHistorySaved === false ? 'patient_history_failed' : (bookingData.marketingOptIn && syncResult.marketingConsentSaved === false ? 'marketing_consent_failed' : (shouldEnrollLoyalty && (syncResult.loyaltyEnrollmentSaved === false || syncResult.loyaltyEnrollmentEmailSent === false) ? 'loyalty_enrollment_failed' : 'success'))))
       : 'failed');
     setIsSubmitting(false);
     setStep(5);
@@ -3567,19 +3570,11 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
                 <span>I agree to receive occasional promotional emails from {businessName}. I can unsubscribe at any time. This is optional and is not required for booking or treatment.</span>
               </label>
               {loyaltyProgram?.enabled && (
-                <label className="mt-3 flex cursor-pointer items-start gap-3 rounded-xl border border-indigo-200 bg-indigo-50/70 p-3.5 text-xs leading-5 text-indigo-950">
-                  <input
-                    type="checkbox"
-                    checked={bookingData.loyaltyOptIn}
-                    disabled={bookingData.platinumEnrollment || bookingData.goldEnrollmentRequested}
-                    onChange={(event) => updateBooking('loyaltyOptIn', event.target.checked)}
-                    className="mt-0.5 h-4 w-4 rounded border-indigo-300 text-indigo-700 focus:ring-indigo-600"
-                  />
-                  <span>
-                    <strong className="block text-sm">Join {businessName} Rewards</strong>
-                    <span className="block mt-0.5">Earn {loyaltyProgram.pointsPerSession} points per completed, fully paid 60-minute session, prorated by session length. Redeem {loyaltyProgram.redemptionPoints.toLocaleString()} points for {loyaltyProgram.redemptionDiscountPercent}% off a paid booking receipt. Standard Rewards enrollment is optional and separate from marketing emails.</span>
-                  </span>
-                </label>
+                <div className="mt-3 rounded-xl border border-indigo-200 bg-indigo-50/70 p-3.5 text-xs leading-5 text-indigo-950">
+                  <strong className="block text-sm">Standard Rewards · included automatically</strong>
+                  <p className="mt-1">{loyaltyProgram.pointsPerSession} points per 60 minutes · {loyaltyProgram.redemptionPoints.toLocaleString()} points = {loyaltyProgram.redemptionDiscountPercent}% off a paid receipt</p>
+                  <p className="mt-0.5 text-indigo-800">Earned on completed, fully paid sessions; points are prorated by session length.</p>
+                </div>
               )}
               {loyaltyProgram?.enabled && (
                 <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 text-xs leading-5 text-amber-950">
@@ -3624,6 +3619,46 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
                           <button type="button" disabled={bookingData.platinumEnrollment} onClick={() => { updateBooking('goldEnrollmentRequested', true); updateBooking('loyaltyOptIn', true); setShowGoldPlanDialog(false); }} className="rounded-lg bg-amber-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-amber-700 disabled:opacity-50">{tr("Request Gold")}</button>
                         </div>
                       </section>
+                    </div>
+                  )}
+                </div>
+              )}
+              {loyaltyProgram?.enabled && (
+                <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 text-xs leading-5 text-amber-950">
+                  <label className="flex cursor-pointer items-start gap-3">
+                    <input
+                      type="checkbox"
+                      checked={bookingData.platinumEnrollment}
+                      disabled={bookingData.goldEnrollmentRequested}
+                      onChange={(event) => updateBooking('platinumEnrollment', event.target.checked)}
+                      className="mt-0.5 h-4 w-4 rounded border-amber-300 text-amber-700 focus:ring-amber-600"
+                    />
+                    <span>
+                      <strong className="block text-sm">Request company Platinum</strong>
+                      <span>For employees of a participating company. The clinic will verify your company and confirm the top-up before activation.</span>
+                    </span>
+                  </label>
+                  {bookingData.platinumEnrollment && (
+                    <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                      <label className="font-semibold">Company name *
+                        <input
+                          required
+                          maxLength={120}
+                          value={bookingData.companyName}
+                          onChange={(event) => updateBooking('companyName', event.target.value)}
+                          className="mt-1 w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm font-normal text-stone-900"
+                          placeholder="Your employer"
+                        />
+                      </label>
+                      <label className="font-semibold">Employee/company ID (optional)
+                        <input
+                          maxLength={120}
+                          value={bookingData.companyId}
+                          onChange={(event) => updateBooking('companyId', event.target.value)}
+                          className="mt-1 w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm font-normal text-stone-900"
+                          placeholder="Employee or company ID"
+                        />
+                      </label>
                     </div>
                   )}
                 </div>
