@@ -8560,7 +8560,7 @@ function AdminPortal({
                   </label>
                   <label className="text-xs font-semibold text-slate-600">{tr("Points per reward")}<input type="number" min="1" max="1000000" step="1" required value={loyaltySettings.redemptionPoints} onChange={(event) => setLoyaltySettings((current) => ({ ...current, redemptionPoints: event.target.value }))} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm text-slate-900" />
                   </label>
-                  <label className="text-xs font-semibold text-slate-600">{tr("Receipt discount per reward (%)")}<input type="number" min="0.01" max="100" step="0.1" required value={loyaltySettings.redemptionDiscountPercent} onChange={(event) => setLoyaltySettings((current) => ({ ...current, redemptionDiscountPercent: event.target.value }))} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm text-slate-900" />
+                  <label className="text-xs font-semibold text-slate-600">{tr("Receipt discount per reward (%)")}<input type="number" min="0.01" max="100" step="0.01" required value={loyaltySettings.redemptionDiscountPercent} onChange={(event) => setLoyaltySettings((current) => ({ ...current, redemptionDiscountPercent: event.target.value }))} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm text-slate-900" />
                   </label>
                 </div>
                 <div className="rounded-xl border border-indigo-100 bg-indigo-50/50 p-4">
