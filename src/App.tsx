@@ -2894,8 +2894,7 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
     const bookingServiceName = hotStoneSelected
       ? `${bookingData.service.name} + ${hotStoneAddOnService.name}`
       : bookingData.service.name;
-    const shouldEnrollLoyalty = loyaltyProgram?.enabled === true ||
-      bookingData.loyaltyOptIn ||
+    const hasLoyaltyRequest = bookingData.loyaltyOptIn ||
       bookingData.goldEnrollmentRequested ||
       bookingData.platinumEnrollment;
 
@@ -2905,7 +2904,7 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
       phone: bookingData.customer.phone,
       email: bookingData.customer.email,
       marketingOptIn: bookingData.marketingOptIn,
-      loyaltyOptIn: shouldEnrollLoyalty,
+      loyaltyOptIn: bookingData.loyaltyOptIn || bookingData.goldEnrollmentRequested,
       goldEnrollmentRequested: bookingData.goldEnrollmentRequested,
       platinumEnrollment: bookingData.platinumEnrollment,
       companyName: bookingData.companyName,
@@ -2949,12 +2948,12 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
 
     // Use the Vercel route by default; retain support for a configured webhook.
     const syncResult = await sendBookingToGoogleSheets(
-      bookingData.marketingOptIn || shouldEnrollLoyalty || membershipBenefit ? '' : sheetsWebhookUrl,
+      bookingData.marketingOptIn || hasLoyaltyRequest || membershipBenefit ? '' : sheetsWebhookUrl,
       payloadForSheets,
     );
     const syncSuccess = syncResult.success;
     setLoyaltyCompanyEmailNotified(syncResult.loyaltyCompanyEmailNotified === true);
-    if (!syncSuccess || syncResult.emailSent === false || syncResult.patientHistorySaved === false || (bookingData.marketingOptIn && syncResult.marketingConsentSaved === false) || (shouldEnrollLoyalty && syncResult.loyaltyEnrollmentSaved === false) || (shouldEnrollLoyalty && syncResult.loyaltyEnrollmentEmailSent === false)) {
+    if (!syncSuccess || syncResult.emailSent === false || syncResult.patientHistorySaved === false || (bookingData.marketingOptIn && syncResult.marketingConsentSaved === false) || (hasLoyaltyRequest && syncResult.loyaltyEnrollmentSaved === false) || (hasLoyaltyRequest && syncResult.loyaltyEnrollmentEmailSent === false)) {
       setSheetsSyncReason(syncResult.reason || syncResult.emailReason || syncResult.patientHistoryReason || syncResult.marketingConsentReason || syncResult.loyaltyEnrollmentReason || syncResult.loyaltyEnrollmentEmailError || 'The booking sync failed.');
     }
 
@@ -2979,7 +2978,7 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
     onNewBooking(newRecord);
     setBookingData(prev => ({ ...prev, confirmationCode: code }));
     setSheetsSyncStatus(syncSuccess
-      ? (syncResult.emailSent === false ? 'email_failed' : (syncResult.patientHistorySaved === false ? 'patient_history_failed' : (bookingData.marketingOptIn && syncResult.marketingConsentSaved === false ? 'marketing_consent_failed' : (shouldEnrollLoyalty && (syncResult.loyaltyEnrollmentSaved === false || syncResult.loyaltyEnrollmentEmailSent === false) ? 'loyalty_enrollment_failed' : 'success'))))
+      ? (syncResult.emailSent === false ? 'email_failed' : (syncResult.patientHistorySaved === false ? 'patient_history_failed' : (bookingData.marketingOptIn && syncResult.marketingConsentSaved === false ? 'marketing_consent_failed' : (hasLoyaltyRequest && (syncResult.loyaltyEnrollmentSaved === false || syncResult.loyaltyEnrollmentEmailSent === false) ? 'loyalty_enrollment_failed' : 'success'))))
       : 'failed');
     setIsSubmitting(false);
     setStep(5);
@@ -3569,13 +3568,6 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
                 />
                 <span>I agree to receive occasional promotional emails from {businessName}. I can unsubscribe at any time. This is optional and is not required for booking or treatment.</span>
               </label>
-              {loyaltyProgram?.enabled && (
-                <div className="mt-3 rounded-xl border border-indigo-200 bg-indigo-50/70 p-3.5 text-xs leading-5 text-indigo-950">
-                  <strong className="block text-sm">Standard Rewards · included automatically</strong>
-                  <p className="mt-1">{loyaltyProgram.pointsPerSession} points per 60 minutes · {loyaltyProgram.redemptionPoints.toLocaleString()} points = {loyaltyProgram.redemptionDiscountPercent}% off a paid receipt</p>
-                  <p className="mt-0.5 text-indigo-800">Earned on completed, fully paid sessions; points are prorated by session length.</p>
-                </div>
-              )}
               {loyaltyProgram?.enabled && (
                 <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 text-xs leading-5 text-amber-950">
                   {membershipBenefit ? (
