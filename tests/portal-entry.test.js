@@ -94,6 +94,20 @@ test('Gold cards require staff activation, email digital cards, and support repe
   assert.match(app, /view=loyalty-redeem/);
 });
 
+test('Gold member dashboard includes linked card ID and URL', async () => {
+  const [app, api] = await Promise.all([
+    readFile(new URL('../src/App.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../api/booking.js', import.meta.url), 'utf8'),
+  ]);
+  assert.match(api, /bqLoyaltyValuesGet\('LoyaltyGoldCards!A:F'\)/);
+  assert.match(api, /const activeGoldCardsByEmail = new Map\(\)/);
+  assert.match(api, /const membershipType = String\(row\[5\] \|\| 'regular'\)\.trim\(\)\.toLowerCase\(\)/);
+  assert.match(api, /goldCardUrl = goldCardStatus === 'active'[\s\S]*?getGoldCardUrl\(req, goldCard\.row\[1\]\)/);
+  assert.match(app, /member\.goldCardId \? tr\("Card ID: \{value0\}"/);
+  assert.match(app, /href=\{member\.goldCardUrl\}[\s\S]*?Open Gold card/);
+  assert.match(app, /No Gold memberships are recorded yet\./);
+});
+
 test('rendered public homepage hides staff tabs and direct staff pages keep authentication screens', async (t) => {
   const bundle = await build({
     entryPoints: [fileURLToPath(new URL('../src/App.tsx', import.meta.url))],

@@ -7070,15 +7070,27 @@ export default async function handler(req, res) {
 
     if (req.method === 'GET' && view === 'loyalty-dashboard') {
       res.setHeader('Cache-Control', 'no-store');
+      await ensureLoyaltyTables();
       const settings = await getLoyaltySettings();
       const bigquery = getBigQueryClient();
-      const [membersResult, ledgerResult, bookingsResult] = await Promise.all([
+      const [membersResult, ledgerResult, bookingsResult, goldCardsResult] = await Promise.all([
         bqLoyaltyValuesGet('LoyaltyMembers!A:L'),
         bqLoyaltyValuesGet('LoyaltyLedger!A:J'),
         bqFetchBookingRows(bigquery),
+        bqLoyaltyValuesGet('LoyaltyGoldCards!A:F'),
       ]);
       const memberRows = (membersResult.data.values || []).slice(1).filter((row) => row[0]);
       const ledgerRows = (ledgerResult.data.values || []).slice(1).filter((row) => row[0]);
+      const goldCardRows = (goldCardsResult.data.values || []).slice(1);
+      const activeGoldCardsByEmail = new Map();
+      const latestGoldCardsByEmail = new Map();
+      goldCardRows.forEach((row) => {
+        const email = normalizeLoyaltyEmail(row[4]);
+        if (!email || !row[0] || !row[1]) return;
+        const status = String(row[5] || (row[3] ? 'active' : 'unassigned')).trim().toLowerCase();
+        latestGoldCardsByEmail.set(email, { row, status });
+        if (status === 'active') activeGoldCardsByEmail.set(email, { row, status });
+      });
       const transactions = ledgerRows.map((row) => ({
         id: row[0] || '',
         email: normalizeLoyaltyEmail(row[1]),
@@ -7112,7 +7124,16 @@ export default async function handler(req, res) {
           .filter((transaction) => transaction.type === 'EARN')
           .reduce((sum, transaction) => sum + Math.max(0, transaction.points), 0);
         const pointsBalance = memberTransactions.reduce((sum, transaction) => sum + transaction.points, 0);
-        const membershipType = String(row[5] || 'regular').toLowerCase();
+        const membershipType = String(row[5] || 'regular').trim().toLowerCase();
+        const goldCard = membershipType === 'gold'
+          ? activeGoldCardsByEmail.get(email) || latestGoldCardsByEmail.get(email)
+          : null;
+        const goldCardId = goldCard?.row[0] || '';
+        const goldCardStatus = goldCard?.status || '';
+        const goldCardUrl = goldCardStatus === 'active' &&
+          /^[A-Za-z0-9_-]{43}$/.test(String(goldCard?.row[1] || ''))
+          ? getGoldCardUrl(req, goldCard.row[1])
+          : '';
         // Platinum's prepaid-hour balance is shared across the whole company, funded only by the
         // primary owner/contact's top-ups, so it is computed org-wide rather than per employee.
         const hoursBalance = membershipType === 'platinum'
@@ -7131,6 +7152,9 @@ export default async function handler(req, res) {
           phone: row[2] || '',
           enrolledAt: row[3] || '',
           membershipType,
+          goldCardId,
+          goldCardStatus,
+          goldCardUrl,
           organization: row[6] || '',
           paidThrough: row[7] || '',
           paidFrom: row[11] || '',
