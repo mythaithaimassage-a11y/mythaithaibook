@@ -80,6 +80,11 @@ test('Gold cards require staff activation, email digital cards, and support repe
   assert.match(goldCardPortal, /setBookingPrefill\(result\)/);
   assert.match(goldCardPortal, /goldCardBookingPrefill=\{bookingPrefill\}/);
   assert.doesNotMatch(goldCardPortal, /window\.location\.assign\('\/'\)|Mark card lost|Redeem Standard Rewards/);
+  assert.match(app, /goldCardModal && goldCardBookingPrefill \? 2 : 1/);
+  assert.match(app, /!goldCardBookingPrefill\.customer\.firstName \|\| !branches\.length/);
+  assert.match(app, /Choose a service/);
+  assert.match(app, /Booking for \{`\$\{bookingData\.customer\.firstName\}/);
+  assert.match(app, /Book session · pay at clinic/);
   assert.match(app, /Your active Gold discount of \$\{membershipBenefit\.discountPercent\}% will be applied automatically/);
   assert.match(app, /Standard Rewards: this \{bookingData\.service\.duration\}-minute session is estimated to earn/);
   assert.match(app, /setStep\(goldCardRepeatBooking \? \(collectPatientHistory \? 3 : 4\) : 3\)/);

@@ -2800,12 +2800,11 @@ function CustomerPortal({
 }) {
   const [goldCardBookingPrefill] = useState(() => {
     if (!suppliedGoldCardBookingPrefill?.customer?.email ||
-      !suppliedGoldCardBookingPrefill.customer.firstName ||
-      !suppliedGoldCardBookingPrefill.customer.lastName) return null;
+      !suppliedGoldCardBookingPrefill.customer.firstName) return null;
     return suppliedGoldCardBookingPrefill;
   });
-  const [goldCardRepeatBooking, setGoldCardRepeatBooking] = useState(false);
-  const [step, setStep] = useState(1);
+  const [goldCardRepeatBooking, setGoldCardRepeatBooking] = useState(Boolean(goldCardBookingPrefill?.customer?.email));
+  const [step, setStep] = useState(goldCardModal && goldCardBookingPrefill ? 2 : 1);
   const goldCardPrefillApplied = useRef(false);
   const [nextSlotProceedPending, setNextSlotProceedPending] = useState(false);
   // Confirmation emails link to ?manage=1&ref=MTT-XXXXXX so customers land straight
@@ -2894,11 +2893,11 @@ function CustomerPortal({
 
   useEffect(() => {
     const lastBooking = goldCardBookingPrefill?.lastBooking;
-    if (goldCardPrefillApplied.current || !goldCardBookingPrefill?.customer?.phone || !branches.length || !services.length) return;
+    if (goldCardPrefillApplied.current || !goldCardBookingPrefill?.customer?.email ||
+      !goldCardBookingPrefill.customer.firstName || !branches.length || !services.length) return;
     const branch = lastBooking && branches.find((item) => item.name === lastBooking.branchName);
     const service = lastBooking && services.find((item) => item.name === lastBooking.serviceName && item.active !== false);
     const selectedBranch = branch || branches[0];
-    const hasPreviousBookingDetails = Boolean(branch && service);
     goldCardPrefillApplied.current = true;
     setBookingData((previous) => ({
       ...previous,
@@ -2909,11 +2908,15 @@ function CustomerPortal({
       time: null,
       customer: goldCardBookingPrefill.customer,
       loyaltyOptIn: true,
-      intake: { ...previous.intake, historyMode: 'reuse', reuseExisting: true },
+      intake: {
+        ...previous.intake,
+        historyMode: lastBooking ? 'reuse' : 'new',
+        reuseExisting: Boolean(lastBooking),
+      },
     }));
     setSelectedCategory(service?.category || 'All');
     setGoldCardRepeatBooking(true);
-    setStep(hasPreviousBookingDetails ? 2 : 1);
+    setStep(2);
   }, [branches, services, goldCardBookingPrefill]);
 
 
@@ -3608,6 +3611,51 @@ function CustomerPortal({
         {/* STEP 2: Therapist, Date & Time */}
         {portalMode === 'book' && step === 2 && (
           <div className="space-y-6">
+            {goldCardModal && (
+              <section className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-2">
+                <label className="block text-xs font-semibold text-stone-700 sm:col-span-2">
+                  Service
+                  <select
+                    required
+                    value={bookingData.service?.id || ''}
+                    onChange={(event) => {
+                      const service = services.find((item) => String(item.id) === event.target.value && item.active !== false);
+                      setBookingData((previous) => ({
+                        ...previous,
+                        service: service || null,
+                        therapist: null,
+                        therapist2: null,
+                        time: null,
+                        hotStoneAddOn: false,
+                      }));
+                      setSelectedCategory(service?.category || 'All');
+                    }}
+                    className="mt-1.5 w-full rounded-xl border border-stone-300 bg-white p-2.5 text-sm"
+                  >
+                    <option value="">Choose a service</option>
+                    {services.filter((service) => service.active !== false && !HOT_STONE_ADDON_PATTERN.test(service.name || '')).map((service) => (
+                      <option key={service.id} value={service.id}>{service.name}</option>
+                    ))}
+                  </select>
+                </label>
+                <div className="sm:col-span-2 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-700">
+                  <p className="font-semibold">Booking for {`${bookingData.customer.firstName} ${bookingData.customer.lastName}`.trim()}</p>
+                  <p className="mt-0.5">{bookingData.customer.email}{bookingData.customer.phone ? ` · ${bookingData.customer.phone}` : ''}</p>
+                  <p className="mt-0.5">Location: {bookingData.branch?.name || 'Select a location'}</p>
+                </div>
+                {isCoupleService && (
+                  <label className="block text-xs font-semibold text-stone-700 sm:col-span-2">
+                    Second guest name
+                    <input
+                      required
+                      value={bookingData.guestTwoName}
+                      onChange={(event) => updateBooking('guestTwoName', event.target.value)}
+                      className="mt-1.5 w-full rounded-xl border border-stone-300 bg-white p-2.5 text-sm"
+                    />
+                  </label>
+                )}
+              </section>
+            )}
             <div className="pt-4 border-b border-stone-200 pb-5">
               <h2 className="text-xl font-bold text-stone-900 mb-3">Select Date & Appointment Slot</h2>
               {goldCardRepeatBooking && (
@@ -3625,10 +3673,13 @@ function CustomerPortal({
                     ? <p>Standard Rewards are currently paused.</p>
                     : goldCardPointsEstimate
                       ? <p>Standard Rewards: this {bookingData.service.duration}-minute session is estimated to earn {goldCardPointsEstimate.toLocaleString()} points after it is completed, paid, and confirmed by staff.</p>
-                      : loyaltyProgram
+                      : loyaltyProgram && bookingData.service
                         ? <p>This service is not eligible to earn Standard Rewards points.</p>
-                        : <p>Checking Standard Rewards points…</p>}
+                        : <p>{bookingData.service ? 'Checking Standard Rewards points…' : 'Choose a service to see your estimated Standard Rewards points.'}</p>}
                 </div>
+              )}
+              {goldCardModal && !bookingData.service && (
+                <p role="status" className="mb-3 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">Choose a service above to see available times and therapists.</p>
               )}
               <div className="flex flex-col sm:flex-row gap-4 mb-4">
                 <div className="w-full sm:w-1/2">
@@ -3646,8 +3697,8 @@ function CustomerPortal({
               {slotAvailability.loading && <p role="status" className="mb-3 text-xs text-slate-600">Checking therapist availability for these times…</p>}
               {slotAvailability.error && <p role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">{slotAvailability.error}</p>}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                {selectableAppointmentTimes.map((time) => (
-                  <button key={time} type="button" onClick={() => updateBooking('time', time)}
+                {bookingData.service && selectableAppointmentTimes.map((time) => (
+                  <button key={time} type="button" disabled={!bookingData.service} onClick={() => updateBooking('time', time)}
                     className={`py-2.5 px-3 rounded-xl border text-sm font-semibold transition ${
                       bookingData.time === time
                         ? 'bg-emerald-800 text-white border-emerald-800 shadow'
@@ -3809,23 +3860,92 @@ function CustomerPortal({
               )}
             </div>
 
-            <div className="flex justify-between pt-4">
-              {!goldCardRepeatBooking && <button
-                type="button"
-                onClick={() => setStep(1)}
-                className="px-5 py-2.5 border border-stone-300 font-semibold rounded-xl text-stone-600 hover:bg-stone-100 transition"
-              >
-                Back
-              </button>}
-              <button
-                type="button"
-                disabled={!validBookingTime || therapistAvailability.loading || Boolean(therapistAvailability.error) || branchTherapists.length < (isCoupleService ? 2 : 1) || (goldCardRepeatBooking && (membershipCheckLoading || membershipCheckFailed))}
-                onClick={() => setStep(goldCardRepeatBooking ? (collectPatientHistory ? 3 : 4) : 3)}
-                className="px-6 py-2.5 bg-emerald-800 text-white font-semibold rounded-xl hover:bg-emerald-900 disabled:opacity-40 disabled:cursor-not-allowed transition shadow-sm flex items-center"
-              >
-                {goldCardRepeatBooking ? (collectPatientHistory ? 'Continue to consent' : 'Continue to payment') : 'Enter Contact Details'} <ChevronRight className="w-4 h-4 ml-1" />
-              </button>
-            </div>
+            {goldCardModal ? (
+              <form onSubmit={handleFinalSubmit} className="space-y-4 rounded-xl border border-slate-200 bg-white p-4">
+                {collectPatientHistory && !medicalHistorySkipped && bookingData.intake.historyMode === 'new' ? (
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <p className="text-sm text-slate-700">Complete your health history before booking this first session.</p>
+                    <button type="button" onClick={() => setStep(3)} className="rounded-xl bg-emerald-800 px-5 py-3 text-sm font-bold text-white hover:bg-emerald-900">
+                      Continue to health history
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    {bookingData.service && (
+                      <div className="rounded-lg bg-slate-50 p-3 text-sm">
+                        <div className="flex justify-between gap-3"><span>Session</span><strong>{bookingData.service.name}</strong></div>
+                        <div className="mt-1 flex justify-between gap-3"><span>Price</span><span>${financials.base.toFixed(2)}</span></div>
+                        {financials.discountAmount > 0 && <div className="mt-1 flex justify-between gap-3 text-emerald-800"><span>Gold discount ({financials.discountPercent.toFixed(0)}%)</span><strong>−${financials.discountAmount.toFixed(2)}</strong></div>}
+                        <div className="mt-2 flex justify-between gap-3 border-t border-slate-200 pt-2 font-bold"><span>Total with tax</span><span>${financials.total.toFixed(2)}</span></div>
+                      </div>
+                    )}
+                    {paymentOptions.clinic || paymentOptions.deposit || paymentOptions.full ? (
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Payment
+                        <select value={bookingData.paymentOption} onChange={(event) => updateBooking('paymentOption', event.target.value)} className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white p-2.5 text-sm">
+                          {paymentOptions.clinic && <option value="clinic">Pay at the clinic · ${financials.total.toFixed(2)}</option>}
+                          {paymentOptions.deposit && <option value="deposit">Pay ${Math.min(BOOKING_DEPOSIT_AMOUNT, financials.total).toFixed(2)} deposit · balance at clinic</option>}
+                          {paymentOptions.full && <option value="full">Pay full amount online · ${financials.total.toFixed(2)}</option>}
+                        </select>
+                      </label>
+                    ) : <p role="alert" className="text-sm text-rose-700">No payment option is available for this location.</p>}
+                    {collectPatientHistory && !medicalHistorySkipped && bookingData.intake.historyMode === 'reuse' && (
+                      <label className="flex items-start gap-2 rounded-lg border border-blue-200 bg-blue-50 p-3 text-xs leading-5 text-blue-950">
+                        <input
+                          type="checkbox"
+                          checked={bookingData.intake.preCollectionConsent}
+                          onChange={(event) => setBookingData((previous) => ({
+                            ...previous,
+                            intake: {
+                              ...previous.intake,
+                              preCollectionConsent: event.target.checked,
+                              consentTimestamp: event.target.checked ? new Date().toISOString() : '',
+                            },
+                          }))}
+                          className="mt-1"
+                        />
+                        <span>I have reviewed the treatment consent and my saved health history is still accurate.</span>
+                      </label>
+                    )}
+                    <p className="text-xs leading-5 text-slate-600">
+                      {bookingData.paymentOption === 'clinic'
+                        ? 'Cancel at least 24 hours before your appointment. Cancellations within 24 hours may incur a fee.'
+                        : `You are paying $${financials.deposit.toFixed(2)} online today. Cancel at least 24 hours before your appointment for a full refund; cancellations within 24 hours are not refundable.`}{' '}
+                      Rescheduling is free. Please review our <a href="/terms-of-service" target="_blank" rel="noopener noreferrer" className="font-semibold text-emerald-800 underline">Terms</a> and <a href="/privacy-policy" target="_blank" rel="noopener noreferrer" className="font-semibold text-emerald-800 underline">Privacy Policy</a>.
+                    </p>
+                    <button
+                      type="submit"
+                      disabled={!bookingData.service || !bookingData.customer.email || !validBookingTime || therapistAvailability.loading || Boolean(therapistAvailability.error) || availableTherapistCount < (isCoupleService ? 2 : 1) || isSubmitting || (goldCardRepeatBooking && (membershipCheckLoading || membershipCheckFailed)) || (collectPatientHistory && !medicalHistorySkipped && bookingData.intake.historyMode === 'reuse' && !bookingData.intake.preCollectionConsent) || !paymentOptions[bookingData.paymentOption]}
+                      className="min-h-12 w-full rounded-xl bg-emerald-800 px-5 py-3 text-sm font-bold text-white hover:bg-emerald-900 disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      {isSubmitting
+                        ? 'Booking…'
+                        : bookingData.paymentOption === 'clinic'
+                          ? 'Book session · pay at clinic'
+                          : `Book session · $${financials.deposit.toFixed(2)} due now`}
+                    </button>
+                  </>
+                )}
+              </form>
+            ) : (
+              <div className="flex justify-between pt-4">
+                {!goldCardRepeatBooking && <button
+                  type="button"
+                  onClick={() => setStep(1)}
+                  className="px-5 py-2.5 border border-stone-300 font-semibold rounded-xl text-stone-600 hover:bg-stone-100 transition"
+                >
+                  Back
+                </button>}
+                <button
+                  type="button"
+                  disabled={!bookingData.service || !validBookingTime || therapistAvailability.loading || Boolean(therapistAvailability.error) || availableTherapistCount < (isCoupleService ? 2 : 1) || (goldCardRepeatBooking && (membershipCheckLoading || membershipCheckFailed))}
+                  onClick={() => setStep(goldCardRepeatBooking ? (collectPatientHistory ? 3 : 4) : 3)}
+                  className="px-6 py-2.5 bg-emerald-800 text-white font-semibold rounded-xl hover:bg-emerald-900 disabled:opacity-40 disabled:cursor-not-allowed transition shadow-sm flex items-center"
+                >
+                  {goldCardRepeatBooking ? (collectPatientHistory ? 'Continue to consent' : 'Continue to payment') : 'Enter Contact Details'} <ChevronRight className="w-4 h-4 ml-1" />
+                </button>
+              </div>
+            )}
           </div>
         )}
 
@@ -4196,7 +4316,7 @@ function CustomerPortal({
               </button>
               <button
                 type="button"
-                disabled={historyLoading || (portalMode === 'history' ? !historyComplete : !bookingData.customer.firstName || !bookingData.customer.lastName || !bookingData.customer.email || !bookingData.customer.phone || (isCoupleService && !bookingData.guestTwoName.trim()) || (!medicalHistorySkipped && bookingData.intake.historyMode !== 'reuse' && !historyComplete))}
+                disabled={historyLoading || (portalMode === 'history' ? !historyComplete : !bookingData.customer.firstName || (!bookingData.customer.lastName && !goldCardRepeatBooking) || !bookingData.customer.email || (!bookingData.customer.phone && !goldCardRepeatBooking) || (isCoupleService && !bookingData.guestTwoName.trim()) || (!medicalHistorySkipped && bookingData.intake.historyMode !== 'reuse' && !historyComplete))}
                 onClick={() => portalMode === 'history' ? submitHistory() : setStep(4)}
                 className="px-6 py-2.5 bg-emerald-800 text-white font-semibold rounded-xl hover:bg-emerald-900 disabled:opacity-40 disabled:cursor-not-allowed transition shadow-sm flex items-center"
               >
