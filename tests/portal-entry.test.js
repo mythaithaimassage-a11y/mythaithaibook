@@ -58,9 +58,10 @@ test('Gold cards require staff activation, email digital cards, and support repe
     readFile(new URL('../api/booking.js', import.meta.url), 'utf8'),
   ]);
   const enrollGold = await readFile(new URL('../src/EnrollGold.tsx', import.meta.url), 'utf8');
+  const goldCardPortal = app.slice(app.indexOf('function GoldCardPortal'), app.indexOf('function trCardTitle'));
   assert.match(app, /Card_URL: `\$\{window\.location\.origin\}\/card\/\$\{encodeURIComponent\(card\.token\)\}/);
   assert.match(app, /\\\/card\\\/\(\[A-Za-z0-9_-\]\{43\}\)\\\/\?/);
-  assert.match(app, /if \(cardToken\) \{\s*return <GoldCardPortal token=\{cardToken\} \/>;/);
+  assert.match(app, /if \(cardToken\) \{\s*return <GoldCardPortal[\s\S]*?token=\{cardToken\}/);
   assert.match(api, /LoyaltyGoldCards: process\.env\.BIGQUERY_LOYALTY_GOLD_CARDS_TABLE/);
   assert.match(api, /crypto\.randomBytes\(32\)\.toString\('base64url'\)/);
   assert.match(api, /'loyalty-gold-cards', 'google-reviews'/);
@@ -76,7 +77,11 @@ test('Gold cards require staff activation, email digital cards, and support repe
   assert.match(api, /lastBooking: previousBooking \? \{ branchName: previousBooking\[4\], serviceName: previousBooking\[5\] \}/);
   assert.match(api, /view === 'loyalty-gold-card-lost'/);
   assert.match(app, /returnTo=\$\{encodeURIComponent\(`\/card\/\$\{token\}`\)\}/);
-  assert.match(app, /mtt_gold_card_booking_prefill/);
+  assert.match(goldCardPortal, /setBookingPrefill\(result\)/);
+  assert.match(goldCardPortal, /goldCardBookingPrefill=\{bookingPrefill\}/);
+  assert.doesNotMatch(goldCardPortal, /window\.location\.assign\('\/'\)|Mark card lost|Redeem Standard Rewards/);
+  assert.match(app, /Your active Gold discount of \$\{membershipBenefit\.discountPercent\}% will be applied automatically/);
+  assert.match(app, /Standard Rewards: this \{bookingData\.service\.duration\}-minute session is estimated to earn/);
   assert.match(app, /setStep\(goldCardRepeatBooking \? \(collectPatientHistory \? 3 : 4\) : 3\)/);
   assert.match(enrollGold, /onEnrolled\?\.\(data\)/);
   assert.match(app, /fetch\('\x2Fapi\x2Fbooking\?view=loyalty-dashboard'/);

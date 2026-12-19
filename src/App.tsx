@@ -784,7 +784,14 @@ export default function App() {
   }
 
   if (cardToken) {
-    return <GoldCardPortal token={cardToken} />;
+    return <GoldCardPortal
+      token={cardToken}
+      branches={activeBranches}
+      services={activeServices}
+      therapists={activeTherapists}
+      sheetsWebhookUrl={sheetsWebhookUrl}
+      onNewBooking={(newBkg) => setExistingBookings((previous) => [newBkg, ...previous])}
+    />;
   }
 
   return (
@@ -2496,22 +2503,18 @@ function AdminGate({ children }) {
   );
 }
 
-function GoldCardPortal({ token }) {
+function GoldCardPortal({ token, branches, services, therapists, sheetsWebhookUrl, onNewBooking }) {
   const [cardData, setCardData] = useState(null);
   const [form, setForm] = useState({ name: '', email: '', phone: '', paidFrom: '', paidThrough: '' });
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
-  const [isMarkingLost, setIsMarkingLost] = useState(false);
-  const [confirmLost, setConfirmLost] = useState(false);
   const [staffDashboard, setStaffDashboard] = useState(null);
   const [staffRewardsError, setStaffRewardsError] = useState('');
   const [isLoadingStaffRewards, setIsLoadingStaffRewards] = useState(false);
   const [staffRewardsRefresh, setStaffRewardsRefresh] = useState(0);
   const [isBookingAgain, setIsBookingAgain] = useState(false);
+  const [bookingPrefill, setBookingPrefill] = useState(null);
   const [awardingBookingId, setAwardingBookingId] = useState('');
-  const [isRedeeming, setIsRedeeming] = useState(false);
-  const [redeemBookingId, setRedeemBookingId] = useState('');
-  const [redeemPoints, setRedeemPoints] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
@@ -2563,34 +2566,11 @@ function GoldCardPortal({ token }) {
       const response = await fetch(`/api/booking?view=loyalty-card-booking&token=${encodeURIComponent(token)}`, { cache: 'no-store' });
       const result = await response.json();
       if (!response.ok) throw new Error(result.message || 'Unable to start a booking from this Gold card.');
-      window.sessionStorage.setItem('mtt_gold_card_booking_prefill', JSON.stringify(result));
-      window.location.assign('/');
+      setBookingPrefill(result);
     } catch (requestError) {
       setError(requestError.message || 'Unable to start a booking from this Gold card.');
-      setIsBookingAgain(false);
     }
-  };
-
-  const markCardLost = async () => {
-    setIsMarkingLost(true);
-    setError('');
-    setNotice('');
-    try {
-      const response = await fetch('/api/booking?view=loyalty-gold-card-lost', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token }),
-      });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.message || 'Unable to mark this card lost.');
-      setNotice('Card marked lost. The member’s points remain on their profile; scan a new unassigned card to replace it.');
-      setCardData(await loadCard());
-      setConfirmLost(false);
-    } catch (requestError) {
-      setError(requestError.message || 'Unable to mark this card lost.');
-    } finally {
-      setIsMarkingLost(false);
-    }
+    setIsBookingAgain(false);
   };
 
   const card = cardData?.card;
@@ -2599,11 +2579,22 @@ function GoldCardPortal({ token }) {
   const membership = cardData?.membership;
   const staffAccess = cardData?.access === 'staff';
   const canManageRewards = cardData?.canManageRewards === true;
-  const canMarkLost = cardData?.canMarkLost === true;
   const memberEmail = member?.email || '';
-  const staffMember = staffDashboard?.members?.find((item) => item.email === memberEmail);
   const eligibleVisits = (staffDashboard?.eligibleBookings || []).filter((item) => item.email === memberEmail);
-  const redeemableBookings = staffMember?.receiptCandidates || [];
+
+  useEffect(() => {
+    if (!bookingPrefill) return undefined;
+    const previousOverflow = document.body.style.overflow;
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape') setBookingPrefill(null);
+    };
+    document.body.style.overflow = 'hidden';
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [bookingPrefill]);
 
   useEffect(() => {
     if (!canManageRewards || card?.status !== 'active' || !memberEmail) {
@@ -2627,12 +2618,6 @@ function GoldCardPortal({ token }) {
     return () => { active = false; };
   }, [canManageRewards, card?.status, memberEmail, staffRewardsRefresh]);
 
-  useEffect(() => {
-    if (redeemableBookings.length && !redeemableBookings.some((booking) => booking.bookingId === redeemBookingId)) {
-      setRedeemBookingId(redeemableBookings[0].bookingId);
-    }
-  }, [redeemableBookings, redeemBookingId]);
-
   const awardVisit = async (booking) => {
     setAwardingBookingId(booking.id);
     setError('');
@@ -2654,31 +2639,6 @@ function GoldCardPortal({ token }) {
       setError(requestError.message || 'Unable to record this visit.');
     } finally {
       setAwardingBookingId('');
-    }
-  };
-
-  const redeemMemberPoints = async (event) => {
-    event.preventDefault();
-    if (!memberEmail) return;
-    setIsRedeeming(true);
-    setError('');
-    setStaffRewardsError('');
-    try {
-      const response = await fetch('/api/booking?view=loyalty-redeem', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: memberEmail, bookingId: redeemBookingId, points: Number(redeemPoints) }),
-      });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.message || 'Unable to redeem points.');
-      setNotice(`${result.redeemedPoints.toLocaleString()} points redeemed for $${Number(result.rewardValue).toFixed(2)} off.`);
-      setRedeemPoints('');
-      setCardData(await loadCard());
-      setStaffRewardsRefresh((current) => current + 1);
-    } catch (requestError) {
-      setError(requestError.message || 'Unable to redeem points.');
-    } finally {
-      setIsRedeeming(false);
     }
   };
 
@@ -2714,21 +2674,17 @@ function GoldCardPortal({ token }) {
               <div className="rounded-2xl bg-indigo-50 p-5">
                 <p className="text-xs font-semibold uppercase tracking-wide text-indigo-700">Standard Rewards points</p>
                 <p className="mt-1 text-4xl font-extrabold tabular-nums text-indigo-950">{(rewards?.pointsBalance || 0).toLocaleString()}</p>
-                <p className="mt-2 text-sm text-indigo-900">{(rewards?.pointsPerSession || 100).toLocaleString()} points per 60-minute visit · {(rewards?.redemptionPoints || 1000).toLocaleString()} points = {rewards?.redemptionDiscountPercent || 5}% off</p>
+                <p className="mt-2 text-sm text-indigo-900">Earn {(rewards?.pointsPerSession || 100).toLocaleString()} points per 60-minute visit, prorated by session length.</p>
               </div>
               <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4">
                 <p className="font-semibold text-amber-950">{membership?.active ? `Gold active · ${membership.discountPercent}% off` : 'Gold benefits are inactive'}</p>
                 {membership?.paidThrough && <p className="mt-1 text-sm text-amber-900">Paid through {membership.paidThrough}</p>}
               </div>
+              {!staffAccess && <p className="text-center text-xs text-slate-500">No physical card with you? Staff can find your membership using the email you enrolled with.</p>}
               {staffAccess && member && (
                 <div className="rounded-2xl border border-slate-200 p-4 text-sm">
                   <p className="font-semibold">{member.name}</p>
                   <p className="mt-1 text-slate-600">{member.email}{member.phone ? ` · ${member.phone}` : ''}</p>
-                  {canMarkLost && <button type="button" onClick={() => setConfirmLost(true)} className="mt-4 rounded-lg border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50">Mark card lost</button>}
-                  {confirmLost && <div className="mt-3 rounded-lg bg-rose-50 p-3 text-xs text-rose-900">
-                    <p>Mark {card.cardId} lost? The member’s points stay on their profile.</p>
-                    <div className="mt-2 flex gap-2"><button type="button" disabled={isMarkingLost} onClick={markCardLost} className="rounded-lg bg-rose-700 px-3 py-2 font-semibold text-white disabled:opacity-50">{isMarkingLost ? 'Saving…' : 'Confirm lost'}</button><button type="button" onClick={() => setConfirmLost(false)} className="rounded-lg border border-rose-200 px-3 py-2 font-semibold">Cancel</button></div>
-                  </div>}
                 </div>
               )}
               {canManageRewards && member && (
@@ -2753,23 +2709,6 @@ function GoldCardPortal({ token }) {
                       </ul>
                     ) : <p className="mt-3 text-xs text-slate-500">No completed paid visits are ready to confirm.</p>}
                   </section>
-                  <form onSubmit={redeemMemberPoints} className="space-y-3 rounded-2xl border border-indigo-200 bg-indigo-50/60 p-4">
-                    <h2 className="text-sm font-bold text-indigo-950">Redeem Standard Rewards</h2>
-                    <p className="text-xs text-indigo-900">{(rewards?.redemptionPoints || 1000).toLocaleString()} points = {rewards?.redemptionDiscountPercent || 5}% off the eligible pre-tax receipt.</p>
-                    <label className="block text-xs font-semibold text-slate-700">Paid booking before receipt is issued
-                      <select required value={redeemBookingId} onChange={(event) => setRedeemBookingId(event.target.value)} className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-3 text-sm">
-                        <option value="">Select a booking</option>
-                        {redeemableBookings.map((booking) => <option key={booking.bookingId} value={booking.bookingId}>{booking.date} · {booking.serviceName} · ${Number(booking.total).toFixed(2)}</option>)}
-                      </select>
-                    </label>
-                    <div className="flex flex-wrap items-end gap-3">
-                      <label className="min-w-32 flex-1 text-xs font-semibold text-slate-700">Points to redeem
-                        <input type="number" min={rewards?.redemptionPoints || 1000} max={rewards?.pointsBalance || 0} step={rewards?.redemptionPoints || 1000} required value={redeemPoints} onChange={(event) => setRedeemPoints(event.target.value)} className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-3 text-sm" />
-                      </label>
-                      <button type="submit" disabled={isRedeeming || !redeemBookingId || !redeemableBookings.length} className="min-h-11 rounded-xl bg-indigo-800 px-4 py-3 text-xs font-bold text-white hover:bg-indigo-900 disabled:opacity-50">{isRedeeming ? 'Redeeming…' : 'Redeem points'}</button>
-                    </div>
-                    {!redeemableBookings.length && <p className="text-xs text-slate-500">No paid, unreceipted booking is available for redemption.</p>}
-                  </form>
                 </>
               )}
               {staffAccess && card?.status === 'lost' && member && (
@@ -2806,6 +2745,38 @@ function GoldCardPortal({ token }) {
           </>}
         </div>
       </section>
+      {bookingPrefill && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/60 p-2 sm:p-5">
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="gold-booking-dialog-title"
+            className="flex max-h-[96vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
+          >
+            <header className="sticky top-0 z-30 flex items-center justify-between gap-4 border-b border-amber-200 bg-amber-50 px-4 py-3 sm:px-6">
+              <div>
+                <h2 id="gold-booking-dialog-title" className="text-base font-bold text-amber-950">Book your next Gold session</h2>
+                <p className="mt-0.5 text-xs text-amber-900">Your member details are filled in. Active Gold discounts and Standard Rewards are applied automatically.</p>
+              </div>
+              <button type="button" onClick={() => setBookingPrefill(null)} aria-label="Close booking" className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-amber-950 hover:bg-amber-100">
+                <X className="h-5 w-5" />
+              </button>
+            </header>
+            <div className="min-h-0 flex-1 overflow-y-auto">
+              <CustomerPortal
+                key={bookingPrefill.customer.email}
+                branches={branches}
+                services={services}
+                therapists={therapists}
+                sheetsWebhookUrl={sheetsWebhookUrl}
+                onNewBooking={onNewBooking}
+                goldCardBookingPrefill={bookingPrefill}
+                goldCardModal
+              />
+            </div>
+          </section>
+        </div>
+      )}
     </main>
   );
 }
@@ -2816,19 +2787,22 @@ function trCardTitle(status, staffAccess) {
   return status === 'active' ? (staffAccess ? 'Gold member profile' : 'Your rewards') : 'Gold card';
 }
 
-function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNewBooking, staffBooking = false }) {
+function CustomerPortal({
+  branches,
+  services,
+  therapists,
+  sheetsWebhookUrl,
+  onNewBooking,
+  staffBooking = false,
+  goldCardBookingPrefill: suppliedGoldCardBookingPrefill = null,
+  goldCardModal = false,
+  onCloseGoldCardBooking,
+}) {
   const [goldCardBookingPrefill] = useState(() => {
-    if (typeof window === 'undefined') return null;
-    const storageKey = 'mtt_gold_card_booking_prefill';
-    try {
-      const saved = window.sessionStorage.getItem(storageKey);
-      window.sessionStorage.removeItem(storageKey);
-      const parsed = saved ? JSON.parse(saved) : null;
-      if (!parsed?.customer?.email || !parsed.customer.firstName || !parsed.customer.lastName) return null;
-      return parsed;
-    } catch {
-      return null;
-    }
+    if (!suppliedGoldCardBookingPrefill?.customer?.email ||
+      !suppliedGoldCardBookingPrefill.customer.firstName ||
+      !suppliedGoldCardBookingPrefill.customer.lastName) return null;
+    return suppliedGoldCardBookingPrefill;
   });
   const [goldCardRepeatBooking, setGoldCardRepeatBooking] = useState(false);
   const [step, setStep] = useState(1);
@@ -2846,7 +2820,7 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
     const params = new URLSearchParams(window.location.search);
     return params.get('confirmed') === '1';
   });
-  const [portalMode, setPortalMode] = useState(manageDeepLink.history ? 'history' : manageDeepLink.open ? 'manage' : 'book');
+  const [portalMode, setPortalMode] = useState(goldCardModal ? 'book' : manageDeepLink.history ? 'history' : manageDeepLink.open ? 'manage' : 'book');
   const { businessName, photoUrl, collectPatientHistory, error: brandingError } = useBusinessBranding();
   const { translate: tr, locale } = useTranslation();
   const [selectedCategory, setSelectedCategory] = useState('All');
@@ -2859,6 +2833,8 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
   const [loyaltyProgramError, setLoyaltyProgramError] = useState('');
   const [membershipBenefit, setMembershipBenefit] = useState(null);
   const [membershipCheckMessage, setMembershipCheckMessage] = useState('');
+  const [membershipCheckLoading, setMembershipCheckLoading] = useState(Boolean(goldCardBookingPrefill?.customer?.email));
+  const [membershipCheckFailed, setMembershipCheckFailed] = useState(false);
   const [showGoldPlanDialog, setShowGoldPlanDialog] = useState(false);
   const [squareEnabled, setSquareEnabled] = useState(false);
   const [squareCheckoutLoading, setSquareCheckoutLoading] = useState(false);
@@ -2918,15 +2894,16 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
 
   useEffect(() => {
     const lastBooking = goldCardBookingPrefill?.lastBooking;
-    if (goldCardPrefillApplied.current || !goldCardBookingPrefill?.customer?.phone || !lastBooking || !branches.length || !services.length) return;
-    const branch = branches.find((item) => item.name === lastBooking.branchName);
-    const service = services.find((item) => item.name === lastBooking.serviceName && item.active !== false);
-    if (!branch || !service) return;
+    if (goldCardPrefillApplied.current || !goldCardBookingPrefill?.customer?.phone || !branches.length || !services.length) return;
+    const branch = lastBooking && branches.find((item) => item.name === lastBooking.branchName);
+    const service = lastBooking && services.find((item) => item.name === lastBooking.serviceName && item.active !== false);
+    const selectedBranch = branch || branches[0];
+    const hasPreviousBookingDetails = Boolean(branch && service);
     goldCardPrefillApplied.current = true;
     setBookingData((previous) => ({
       ...previous,
-      branch,
-      service,
+      branch: selectedBranch,
+      service: service || null,
       therapist: null,
       therapist2: null,
       time: null,
@@ -2934,9 +2911,9 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
       loyaltyOptIn: true,
       intake: { ...previous.intake, historyMode: 'reuse', reuseExisting: true },
     }));
-    setSelectedCategory(service.category || 'All');
+    setSelectedCategory(service?.category || 'All');
     setGoldCardRepeatBooking(true);
-    setStep(2);
+    setStep(hasPreviousBookingDetails ? 2 : 1);
   }, [branches, services, goldCardBookingPrefill]);
 
 
@@ -3084,6 +3061,7 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
     if (field === 'email') {
       setMembershipBenefit(null);
       setMembershipCheckMessage('');
+      setMembershipCheckFailed(false);
     }
     setBookingData(prev => ({
       ...prev,
@@ -3094,6 +3072,8 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
   const checkMembershipEligibility = async () => {
     const email = bookingData.customer.email.trim();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return;
+    setMembershipCheckLoading(true);
+    setMembershipCheckFailed(false);
     setMembershipCheckMessage('Checking membership eligibility…');
     try {
       const response = await fetch(`/api/booking?view=loyalty-eligibility&email=${encodeURIComponent(email)}`, { cache: 'no-store' });
@@ -3114,7 +3094,10 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
       }
     } catch (error) {
       setMembershipBenefit(null);
+      setMembershipCheckFailed(true);
       setMembershipCheckMessage(error.message || 'Could not check membership eligibility.');
+    } finally {
+      setMembershipCheckLoading(false);
     }
   };
 
@@ -3216,6 +3199,11 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
   };
 
   const financials = calculateFinancials();
+  const goldCardEarnsPoints = bookingData.service &&
+    !/(package|bundle|gift\s*card|top[\s-]?up)/i.test(String(bookingData.service.name || ''));
+  const goldCardPointsEstimate = goldCardEarnsPoints
+    ? Math.round((loyaltyProgram?.pointsPerSession || 100) * Number(bookingData.service.duration || 0) / 60)
+    : 0;
 
   const medicalHistorySkipped = !collectPatientHistory || bookingData.intake.historyMode === 'skip';
   const historyComplete = bookingData.intake.preCollectionConsent && bookingData.intake.consent
@@ -3263,6 +3251,11 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
 
   const handleFinalSubmit = async (e) => {
     e.preventDefault();
+    if (goldCardRepeatBooking && (membershipCheckLoading || membershipCheckFailed)) {
+      setSheetsSyncStatus('error');
+      setSheetsSyncReason('Confirm your Gold membership benefits before completing this booking.');
+      return;
+    }
     if (!validBookingTime) {
       setSheetsSyncStatus('error');
       setSheetsSyncReason('Choose a time during branch business hours. Appointments must start at least one hour before closing and finish by closing.');
@@ -3373,7 +3366,8 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
   };
 
   return (
-    <div className="mx-auto my-0 max-w-6xl overflow-hidden bg-white sm:my-6 sm:rounded-2xl sm:border sm:border-slate-200 sm:shadow-sm">
+    <div className={`mx-auto my-0 overflow-hidden bg-white ${goldCardModal ? 'max-w-none' : 'max-w-6xl sm:my-6 sm:rounded-2xl sm:border sm:border-slate-200 sm:shadow-sm'}`}>
+      {!goldCardModal && <>
       {/* Clinic Header Banner */}
       <div className="relative overflow-hidden bg-gradient-to-br from-slate-950 via-emerald-950 to-emerald-800 px-4 py-5 text-white sm:px-8 sm:py-8">
         <div aria-hidden="true" className="absolute -right-16 -top-28 h-72 w-72 rounded-full border border-white/10" />
@@ -3415,6 +3409,7 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
           </div>
         </div>
       </div>
+      </>}
 
       {attendanceConfirmed && (
         <div className="mb-6 flex items-start gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-emerald-900 shadow-sm sm:p-5">
@@ -3465,7 +3460,7 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
         </div>
       )}
       {/* 5-Step Progress Stepper */}
-      {portalMode === 'book' && <div className="border-b border-slate-200 bg-white px-4 py-4 sm:px-8">
+      {portalMode === 'book' && !goldCardModal && <div className="border-b border-slate-200 bg-white px-4 py-4 sm:px-8">
         <div className="flex items-center justify-between text-xs sm:text-sm font-medium">
           {[
             { num: 1, label: "Branch & Service" },
@@ -3615,7 +3610,26 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
           <div className="space-y-6">
             <div className="pt-4 border-b border-stone-200 pb-5">
               <h2 className="text-xl font-bold text-stone-900 mb-3">Select Date & Appointment Slot</h2>
-              {goldCardRepeatBooking && <p role="status" className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950">Rebooking {bookingData.service?.name} at {bookingData.branch?.name}. Your Gold member details are already filled in.</p>}
+              {goldCardRepeatBooking && (
+                <div className="mb-4 space-y-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950">
+                  <p>{membershipCheckLoading
+                    ? 'Checking your Gold membership…'
+                    : membershipCheckFailed
+                      ? 'We could not verify your Gold discount. Retry the check before continuing.'
+                      : membershipBenefit?.membershipType === 'gold'
+                        ? `Your active Gold discount of ${membershipBenefit.discountPercent}% will be applied automatically.`
+                        : 'Gold benefits are not currently active for this account, so no Gold discount will apply.'}</p>
+                  {membershipCheckFailed && membershipCheckMessage && <p role="alert">{membershipCheckMessage}</p>}
+                  {membershipCheckFailed && <button type="button" onClick={() => void checkMembershipEligibility()} className="font-bold underline">Retry membership check</button>}
+                  {loyaltyProgram?.enabled === false
+                    ? <p>Standard Rewards are currently paused.</p>
+                    : goldCardPointsEstimate
+                      ? <p>Standard Rewards: this {bookingData.service.duration}-minute session is estimated to earn {goldCardPointsEstimate.toLocaleString()} points after it is completed, paid, and confirmed by staff.</p>
+                      : loyaltyProgram
+                        ? <p>This service is not eligible to earn Standard Rewards points.</p>
+                        : <p>Checking Standard Rewards points…</p>}
+                </div>
+              )}
               <div className="flex flex-col sm:flex-row gap-4 mb-4">
                 <div className="w-full sm:w-1/2">
                   <label className="block text-xs font-semibold text-stone-700 mb-1">Date</label>
@@ -3805,11 +3819,11 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
               </button>}
               <button
                 type="button"
-                disabled={!validBookingTime || therapistAvailability.loading || Boolean(therapistAvailability.error) || branchTherapists.length < (isCoupleService ? 2 : 1)}
+                disabled={!validBookingTime || therapistAvailability.loading || Boolean(therapistAvailability.error) || branchTherapists.length < (isCoupleService ? 2 : 1) || (goldCardRepeatBooking && (membershipCheckLoading || membershipCheckFailed))}
                 onClick={() => setStep(goldCardRepeatBooking ? (collectPatientHistory ? 3 : 4) : 3)}
                 className="px-6 py-2.5 bg-emerald-800 text-white font-semibold rounded-xl hover:bg-emerald-900 disabled:opacity-40 disabled:cursor-not-allowed transition shadow-sm flex items-center"
               >
-                {goldCardRepeatBooking ? 'Continue' : 'Enter Contact Details'} <ChevronRight className="w-4 h-4 ml-1" />
+                {goldCardRepeatBooking ? (collectPatientHistory ? 'Continue to consent' : 'Continue to payment') : 'Enter Contact Details'} <ChevronRight className="w-4 h-4 ml-1" />
               </button>
             </div>
           </div>
@@ -4525,6 +4539,15 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
             </div>
 
             <div className="pt-4">
+              {goldCardModal ? (
+                <button
+                  type="button"
+                  onClick={onCloseGoldCardBooking}
+                  className="px-6 py-2.5 rounded-xl bg-emerald-800 font-semibold text-white transition hover:bg-emerald-900"
+                >
+                  Done
+                </button>
+              ) : (
               <button
                 onClick={() => {
                   setStep(1);
@@ -4556,6 +4579,7 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
               >
                 Book Another Appointment
               </button>
+              )}
             </div>
           </div>
         )}
