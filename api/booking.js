@@ -3215,11 +3215,14 @@ function validateLoyaltySettings(input) {
   const platinumInput = membershipPlansInput.platinum || DEFAULT_LOYALTY_SETTINGS.membershipPlans.platinum;
   const silverInput = membershipPlansInput.silver || DEFAULT_LOYALTY_SETTINGS.membershipPlans.silver;
   const legacyRedemptionPercent = input?.redemptionDiscountPercent ?? input?.redemptionValue;
-  const hasLegacyHundredPointReward = Number(input?.redemptionPoints) === 100 && (
-    legacyRedemptionPercent == null ||
-    String(legacyRedemptionPercent).trim() === '' ||
-    Number(legacyRedemptionPercent) === 5
-  );
+  const legacyRedemptionPoints = Number(input?.redemptionPoints);
+  const hasLegacyLowPointReward = legacyRedemptionPoints > 0 &&
+    legacyRedemptionPoints < DEFAULT_LOYALTY_SETTINGS.redemptionPoints &&
+    (
+      legacyRedemptionPercent == null ||
+      String(legacyRedemptionPercent).trim() === '' ||
+      Number(legacyRedemptionPercent) === 5
+    );
   const hasLegacyDefaults = (
     Number(input?.pointsPerDollar) === 10 &&
     Number(input?.firstSessionMultiplier) === 5 &&
@@ -3229,7 +3232,7 @@ function validateLoyaltySettings(input) {
     Number(input?.pointsPerDollar) === 1 &&
     Number(input?.redemptionPoints) === 100 &&
     Number(input?.redemptionValue) === 5
-  ) || hasLegacyHundredPointReward;
+  ) || hasLegacyLowPointReward;
   const hasLegacyGoldFee = Number(goldInput.monthlyFee) === 39 && goldInput.durationMonths == null;
   const settings = {
     enabled: input?.enabled !== false,
