@@ -574,4 +574,9 @@ export const componentThai: Record<string, string> = {
   'Manage registered therapists and their credentials. Weekly branches and hours are set under Schedule & time off. Changes sync to the booking portal and the therapist portal.': 'จัดการรายชื่อนักบำบัดและข้อมูลประจำตัว สาขาและเวลาทำงานรายสัปดาห์ตั้งค่าได้ที่ตารางงานและวันหยุด การเปลี่ยนแปลงจะซิงก์กับพอร์ทัลจองและพอร์ทัลนักบำบัด',
   'Staff and weekly schedule saved. This syncs to the booking portal and therapist portal immediately.': 'บันทึกพนักงานและตารางรายสัปดาห์แล้ว ซิงก์กับพอร์ทัลจองและพอร์ทัลนักบำบัดทันที',
   'Open full customer dashboard': 'เปิดแดชบอร์ดลูกค้าแบบเต็ม',
+  'Enroll in Gold program': 'สมัครโปรแกรมสมาชิกโกลด์',
+  'The customer is emailed their Gold membership details.': 'ลูกค้าจะได้รับอีเมลรายละเอียดสมาชิกโกลด์',
+  'Enroll': 'สมัคร',
+  'Enrolled in Gold': 'สมัครโกลด์แล้ว',
+  'Unable to enroll this customer.': 'ไม่สามารถสมัครลูกค้ารายนี้ได้',
 };

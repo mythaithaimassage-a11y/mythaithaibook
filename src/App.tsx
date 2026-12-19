@@ -21,6 +21,7 @@ import WixBookings from './WixBookings';
 import PackageTracking from './PackageTracking';
 import CustomerVisits from './CustomerVisits';
 import CustomerSnapshot from './CustomerSnapshot';
+import EnrollGold from './EnrollGold';
 import ClearBookingHistory from './ClearBookingHistory';
 import WixCalendarSync from './WixCalendarSync';
 import QuickBooking from './QuickBooking';
@@ -9643,6 +9644,7 @@ function AdminPortal({
                     <div className="flex flex-wrap gap-2">
                       <button type="button" disabled={Boolean(cancellingBookingId)} onClick={() => openBookingEditor(booking)} className="rounded-lg border border-emerald-300 px-3 py-2 text-xs font-bold text-emerald-900 disabled:opacity-50">{tr("Edit booking")}</button>
                       <button type="button" onClick={() => bookAgain(booking)} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-emerald-800 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-900"><RotateCcw aria-hidden="true" className="h-4 w-4" />{tr("Book again")}</button>
+                      {dashboardUser.role === 'owner' && <EnrollGold name={booking.customerName || ''} email={(booking.email || '').trim().toLowerCase()} phone={booking.phone || ''} />}
                       {['owner', 'branch_manager', 'branch_receptionist'].includes(dashboardUser.role) && !['Cancelled', 'Completed', 'No Show'].includes(booking.status) && (
                         <button type="button" disabled={Boolean(cancellingBookingId)} onClick={() => cancelCalendarAppointment(booking)} className="rounded-lg border border-rose-300 px-3 py-2 text-xs font-bold text-rose-800 hover:bg-rose-50 disabled:opacity-50">{tr(cancellingBookingId === booking.id ? "Cancelling..." : "Cancel appointment")}</button>
                       )}
