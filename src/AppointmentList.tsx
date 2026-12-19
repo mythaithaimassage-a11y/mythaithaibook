@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { CalendarDays, Clock, CloudOff, Database, Edit, Eye, Loader2, StickyNote, Trash2, UserCheck, Users } from 'lucide-react';
+import { CalendarDays, Clock, CloudOff, Database, Edit, Eye, Loader2, RotateCcw, StickyNote, Trash2, UserCheck, Users } from 'lucide-react';
 import { useTranslation } from './localization';
 import { coupleTimeMinutes } from '../lib/couple-pairing.js';
 import AppointmentDateRail from './AppointmentDateRail';
@@ -56,13 +56,14 @@ type Props = {
   bookings: ListAppointment[];
   onOpen: (booking: ListAppointment) => void;
   onEdit: (booking: ListAppointment) => void;
+  onBookAgain?: (booking: ListAppointment) => void;
   onDelete?: (id: string) => void;
   deletingId: string;
   defaultOrder?: 'asc' | 'desc';
   loading?: boolean;
 };
 
-export default function AppointmentList({ bookings, onOpen, onEdit, onDelete, deletingId, defaultOrder = 'desc', loading }: Props) {
+export default function AppointmentList({ bookings, onOpen, onEdit, onBookAgain, onDelete, deletingId, defaultOrder = 'desc', loading }: Props) {
   const { translate: tr, locale, formatTime } = useTranslation();
   const [order, setOrder] = useState(defaultOrder);
   const groups = groupAppointments(bookings, order);
@@ -117,6 +118,7 @@ export default function AppointmentList({ bookings, onOpen, onEdit, onDelete, de
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
                   <button type="button" onClick={() => onEdit(booking)} title={tr('Edit booking')} aria-label={tr('Edit booking')} className={actionClass}><Edit aria-hidden="true" className="h-4 w-4" /></button>
+                  {onBookAgain && <button type="button" onClick={() => onBookAgain(booking)} title={tr('Book again')} aria-label={tr('Book again')} className={actionClass}><RotateCcw aria-hidden="true" className="h-4 w-4" /></button>}
                   <button type="button" onClick={() => onOpen(booking)} title={tr('Appointment details')} aria-label={tr('Appointment details')} className={actionClass}><Eye aria-hidden="true" className="h-4 w-4" /></button>
                   {onDelete && <button type="button" onClick={() => onDelete(booking.id)} disabled={deletingId === booking.id} title={tr('Delete appointment {value0}', { value0: booking.id })} aria-label={tr('Delete appointment {value0}', { value0: booking.id })} className={`${actionClass} hover:!bg-rose-50 hover:!text-rose-700`}>
                     {deletingId === booking.id ? <Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" /> : <Trash2 aria-hidden="true" className="h-4 w-4" />}

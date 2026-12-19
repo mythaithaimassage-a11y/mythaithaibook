@@ -1,7 +1,7 @@
 import MobileHelp from './MobileHelp';
 import ResponsiveTable from './ResponsiveTable';
 import { useEffect, useMemo, useState } from 'react';
-import { CalendarDays, Save, Users } from 'lucide-react';
+import { CalendarDays, CalendarX, Save, Trash2, Users } from 'lucide-react';
 import { defaultTherapistShift, defaultTherapistWorkingHours, type TherapistWorkShift } from '../lib/work-schedule.js';
 import { useTranslation } from './localization';
 
@@ -11,11 +11,13 @@ type Therapist = {
   schedule?: Record<string, number | null>;
   workingHours?: Record<string, { startTime: string; endTime: string }>;
 };
+type TimeOffBlock = { id: string; scope: string; therapistName: string; date: string; startTime: string; endTime: string; reason: string };
 type Props = {
   branches: Branch[];
   therapists: Therapist[];
   initialBranchId: string;
   initialDate?: string;
+  canManageTimeOff?: boolean;
   onBusyChange?: (busy: boolean) => void;
   onSaved?: () => void;
   onOpenFullSchedule: (branchId: string, date: string) => void;
@@ -29,7 +31,7 @@ function shiftKey(therapistId: number | string) {
   return String(therapistId);
 }
 
-export default function TodayWorkSchedule({ branches, therapists, initialBranchId, initialDate, onBusyChange, onSaved, onOpenFullSchedule }: Props) {
+export default function TodayWorkSchedule({ branches, therapists, initialBranchId, initialDate, canManageTimeOff = false, onBusyChange, onSaved, onOpenFullSchedule }: Props) {
   const { translate: tr, locale } = useTranslation();
   const [date, setDate] = useState(() => initialDate || localDateKey(new Date()));
   const [branchId, setBranchId] = useState(() =>
@@ -44,6 +46,9 @@ export default function TodayWorkSchedule({ branches, therapists, initialBranchI
   const [notice, setNotice] = useState('');
   const [editingTherapist, setEditingTherapist] = useState<Therapist | null>(null);
   const [editShift, setEditShift] = useState<TherapistWorkShift | null>(null);
+  const [blocks, setBlocks] = useState<TimeOffBlock[]>([]);
+  const [offTherapist, setOffTherapist] = useState<Therapist | null>(null);
+  const [offForm, setOffForm] = useState({ allDay: true, startTime: '12:00', endTime: '13:00', untilDate: '', reason: '' });
 
   const branchTherapists = useMemo(() => therapists.filter((therapist) =>
     (therapist.branches || []).some((id) => Number(id) === Number(branchId)) ||
@@ -91,6 +96,79 @@ export default function TodayWorkSchedule({ branches, therapists, initialBranchI
     });
     return () => controller.abort();
   }, [date, branchId]);
+
+  const loadBlocks = async () => {
+    try {
+      const response = await fetch('/api/booking?view=unavailability', { cache: 'no-store' });
+      const data = await response.json();
+      if (response.ok && Array.isArray(data.blocks)) setBlocks(data.blocks);
+    } catch { /* time off is optional here; the schedule still works */ }
+  };
+  useEffect(() => { if (canManageTimeOff) void loadBlocks(); }, [canManageTimeOff]);
+
+  const blocksFor = (therapist: Therapist) => blocks.filter((block) =>
+    block.scope === 'therapist' && block.date === date && block.therapistName.trim().toLowerCase() === therapist.name.trim().toLowerCase());
+
+  const openTimeOff = (therapist: Therapist) => {
+    setOffTherapist(therapist);
+    setOffForm({ allDay: true, startTime: '12:00', endTime: '13:00', untilDate: '', reason: '' });
+    setError('');
+    setNotice('');
+  };
+
+  const saveTimeOff = async () => {
+    if (!offTherapist) return;
+    const until = offForm.untilDate && offForm.untilDate > date ? offForm.untilDate : date;
+    const days: string[] = [];
+    for (let cursor = new Date(`${date}T12:00:00`); localDateKey(cursor) <= until && days.length < 31; cursor.setDate(cursor.getDate() + 1)) days.push(localDateKey(cursor));
+    const startTime = offForm.allDay ? '00:00' : offForm.startTime;
+    const endTime = offForm.allDay ? '23:59' : offForm.endTime;
+    if (!offForm.allDay && (!startTime || !endTime || startTime >= endTime)) {
+      setError('Choose a valid start and end time. The end must be after the start.');
+      return;
+    }
+    setSaving(true);
+    setError('');
+    try {
+      const created: TimeOffBlock[] = [];
+      for (const day of days) {
+        const response = await fetch('/api/booking?view=unavailability', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ scope: 'therapist', therapistName: offTherapist.name, date: day, startTime, endTime, reason: offForm.reason }),
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.message || `Server returned status ${response.status}`);
+        created.push(data.block);
+      }
+      setBlocks((current) => [...created, ...current]);
+      setNotice('Time off was saved. New bookings are blocked for this time.');
+      setOffTherapist(null);
+      onSaved?.();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Unable to save time off.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const removeTimeOff = async (id: string) => {
+    setSaving(true);
+    setError('');
+    try {
+      const response = await fetch('/api/booking?view=unavailability-delete', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || `Server returned status ${response.status}`);
+      setBlocks((current) => current.filter((block) => block.id !== id));
+      onSaved?.();
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Unable to remove this time off.');
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const openEditor = (therapist: Therapist) => {
     const saved = overrides[shiftKey(therapist.id)];
@@ -212,6 +290,7 @@ export default function TodayWorkSchedule({ branches, therapists, initialBranchI
                 <thead className="bg-slate-50 text-slate-600"><tr>
                   <th className="min-w-40 border-b border-r p-3">{tr('Staff member')}</th>
                   <th className="min-w-44 border-b p-3 text-center"><span className="inline-flex items-center justify-center gap-1.5"><CalendarDays className="h-3.5 w-3.5" />{selectedDateLabel}</span></th>
+                  {canManageTimeOff && <th className="min-w-48 border-b p-3 text-center">{tr('Time off')}</th>}
                   <th className="min-w-48 border-b p-3 text-center">{tr('Public visibility')}</th>
                 </tr></thead>
                 <tbody className="divide-y divide-slate-100">
@@ -225,6 +304,13 @@ export default function TodayWorkSchedule({ branches, therapists, initialBranchI
                           {shift.isOverride && <span className="mt-0.5 block text-[10px] text-blue-600">{tr('Custom')}</span>}
                         </button>
                       </td>
+                      {canManageTimeOff && <td className="p-2 text-center">
+                        {blocksFor(therapist).map((block) => <p key={block.id} className="mb-1 inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-1 text-[11px] font-semibold text-amber-900">
+                          {block.startTime === '00:00' && block.endTime === '23:59' ? tr('Off all day') : `${block.startTime}–${block.endTime}`}{block.reason ? ` · ${block.reason}` : ''}
+                          <button type="button" disabled={saving} onClick={() => void removeTimeOff(block.id)} aria-label={tr('Remove time off')} className="ml-1 text-amber-800 hover:text-red-700"><Trash2 className="h-3 w-3" /></button>
+                        </p>)}
+                        <button type="button" disabled={saving} onClick={() => openTimeOff(therapist)} className="inline-flex min-h-9 items-center gap-1 rounded-lg border border-amber-300 px-2.5 py-1.5 text-xs font-semibold text-amber-800 hover:bg-amber-50"><CalendarX className="h-3.5 w-3.5" />{tr('Mark unavailable / off')}</button>
+                      </td>}
                       <td className="p-2 text-center">
                         <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700">
                           <input type="checkbox" checked={shift.showToPublic === true}
@@ -241,6 +327,25 @@ export default function TodayWorkSchedule({ branches, therapists, initialBranchI
             </div>}
       <p className="mt-3 flex items-center gap-1.5 text-xs text-slate-500"><Users className="h-3.5 w-3.5" />{selectedBranch ? tr('{value0} · changes affect this date only', { value0: selectedBranch.name }) : ''}</p>
     </section>
+    {offTherapist && <div role="dialog" aria-modal="true" aria-labelledby="time-off-title" className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/50 p-4" onKeyDown={(event) => { if (event.key === 'Escape' && !saving) setOffTherapist(null); }} onClick={(event) => { if (event.target === event.currentTarget && !saving) setOffTherapist(null); }}>
+      <section className="w-full max-w-md rounded-xl bg-white p-5 shadow-xl">
+        <h3 id="time-off-title" className="font-bold text-slate-900">{tr('Mark unavailable / off')}</h3>
+        <p className="mt-1 text-sm text-slate-600">{offTherapist.name} · {selectedDateLabel}</p>
+        <div className="mt-4 flex gap-2" role="radiogroup" aria-label={tr('Time off type')}>
+          {[true, false].map((allDay) => <button key={String(allDay)} type="button" role="radio" aria-checked={offForm.allDay === allDay} onClick={() => setOffForm({ ...offForm, allDay })} className={`flex-1 rounded-lg border px-3 py-2 text-sm font-semibold ${offForm.allDay === allDay ? 'border-amber-500 bg-amber-50 text-amber-900' : 'border-slate-300 text-slate-700'}`}>{tr(allDay ? 'Whole day off' : 'Specific hours')}</button>)}
+        </div>
+        {!offForm.allDay && <div className="mt-3 grid grid-cols-2 gap-3">
+          <label className="text-xs font-semibold text-slate-600">{tr('Starts')}<input type="time" value={offForm.startTime} onChange={(event) => setOffForm({ ...offForm, startTime: event.target.value })} className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" /></label>
+          <label className="text-xs font-semibold text-slate-600">{tr('Ends')}<input type="time" value={offForm.endTime} onChange={(event) => setOffForm({ ...offForm, endTime: event.target.value })} className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" /></label>
+        </div>}
+        <label className="mt-3 block text-xs font-semibold text-slate-600">{tr('Through date (optional, for multi-day leave)')}<input type="date" min={date} value={offForm.untilDate} onChange={(event) => setOffForm({ ...offForm, untilDate: event.target.value })} className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" /></label>
+        <label className="mt-3 block text-xs font-semibold text-slate-600">{tr('Reason (optional)')}<input type="text" maxLength={200} value={offForm.reason} onChange={(event) => setOffForm({ ...offForm, reason: event.target.value })} placeholder={tr('Sick leave, break, training…')} className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" /></label>
+        <div className="mt-5 flex justify-end gap-2">
+          <button type="button" onClick={() => setOffTherapist(null)} disabled={saving} className="rounded-lg border border-slate-300 px-3 py-2 text-sm disabled:opacity-50">{tr('Cancel')}</button>
+          <button type="button" onClick={() => void saveTimeOff()} disabled={saving} className="inline-flex items-center gap-2 rounded-lg bg-amber-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"><Save className="h-4 w-4" />{tr(saving ? 'Saving…' : 'Save time off')}</button>
+        </div>
+      </section>
+    </div>}
     {editingTherapist && editShift && <div role="dialog" aria-modal="true" aria-labelledby="today-work-schedule-editor-title" className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/50 p-4" onKeyDown={(event) => {
       if (event.key === 'Escape') {
         event.preventDefault();

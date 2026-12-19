@@ -4,6 +4,7 @@ import { message, useTranslation, type TranslationMessage } from './localization
 import { dashboardAppointmentTimes, type WeeklyBusinessHours } from '../lib/booking-options.js';
 import useTherapistAvailability from './useTherapistAvailability';
 import { validateBookingContact } from '../lib/booking-contact.js';
+import CustomerVisits, { type Visit } from './CustomerVisits';
 
 type Branch = { id: number; name: string; active?: boolean; businessHours?: WeeklyBusinessHours };
 type Service = { id: number; name: string; active?: boolean; isRmt?: boolean; duration?: number; price?: number };
@@ -18,6 +19,8 @@ type Props = {
   branchId: string;
   therapistId: string;
   time?: string;
+  prefill?: { customer?: Customer; serviceName?: string; therapistName?: string };
+  onPrintReceipt: (data: unknown) => void;
   onClose: () => void;
   onSaved: (appointment: { date: string; branchId: string; therapistId: string; notice: string | TranslationMessage }) => Promise<void>;
 };
@@ -27,15 +30,23 @@ export default function QuickBooking(props: Props) {
   const activeServices = props.services.filter((item) => item.active !== false);
   const couplePackages = activeServices.filter((item) => /couple/i.test(item.name) && [60, 90].includes(item.duration ?? 0));
   const singleServices = activeServices.filter((item) => !/couple/i.test(item.name));
-  const initialService = activeServices.find((item) => singleServices.includes(item) || couplePackages.includes(item));
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
+  const baseServiceName = (value = '') => value.replace(/\s*\+\s*Hot Stone(?:\s*Add-?on)?/i, '').replace(/\s{2,}/g, ' ').trim().toLowerCase();
+  const prefillService = props.prefill?.serviceName
+    ? activeServices.find((item) => baseServiceName(item.name) === baseServiceName(props.prefill?.serviceName))
+    : undefined;
+  const prefillTherapist = props.prefill?.therapistName
+    ? props.therapists.find((item) => item.active !== false && item.name.trim().toLowerCase() === props.prefill?.therapistName?.split(',')[0].trim().toLowerCase())
+    : undefined;
+  const initialService = prefillService || activeServices.find((item) => singleServices.includes(item) || couplePackages.includes(item));
+  const prefillCustomer = props.prefill?.customer;
+  const [name, setName] = useState(prefillCustomer?.name || '');
+  const [email, setEmail] = useState(prefillCustomer?.email || '');
   const [bookingNote, setBookingNote] = useState('');
   const [date, setDate] = useState(props.date);
   const [branchId, setBranchId] = useState(props.branchId === 'all' ? String(props.branches.find((branch) => branch.active !== false)?.id || '') : props.branchId);
   const [serviceId, setServiceId] = useState(String(initialService?.id || ''));
   const [couplePackage, setCouplePackage] = useState(Boolean(initialService && couplePackages.includes(initialService)));
-  const [therapistId, setTherapistId] = useState(props.therapistId === 'all' ? '' : props.therapistId);
+  const [therapistId, setTherapistId] = useState(prefillTherapist ? String(prefillTherapist.id) : props.therapistId === 'all' ? '' : props.therapistId);
   const [therapistId2, setTherapistId2] = useState('');
   const [time, setTime] = useState(props.time || props.times[0] || '');
   const [saving, setSaving] = useState(false);
@@ -45,8 +56,11 @@ export default function QuickBooking(props: Props) {
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState('');
   const [activeCustomer, setActiveCustomer] = useState(-1);
-  const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null);
-  const [phone, setPhone] = useState('');
+  const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(prefillCustomer && (prefillCustomer.email || prefillCustomer.phone) ? prefillCustomer : null);
+  const [phone, setPhone] = useState(prefillCustomer?.phone || '');
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [previews, setPreviews] = useState<Record<string, { count: number; date: string; therapistName: string; serviceName: string } | null>>({});
+  const [lastVisit, setLastVisit] = useState<{ date: string; time: string; serviceName: string; therapistName: string; count: number } | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const submitting = useRef(false);
   const selectableServices = couplePackage ? couplePackages : singleServices;
@@ -93,6 +107,36 @@ export default function QuickBooking(props: Props) {
     return () => { clearTimeout(timer); controller.abort(); };
   }, [name, searchOpen]);
 
+  useEffect(() => {
+    setLastVisit(null);
+    if (!selectedCustomer || (!selectedCustomer.email && !selectedCustomer.phone)) return;
+    const controller = new AbortController();
+    fetch(`/api/booking?${new URLSearchParams({ view: 'customer-statement', email: selectedCustomer.email, phone: selectedCustomer.phone })}`, { signal: controller.signal })
+      .then((response) => response.ok ? response.json() : null)
+      .then((data) => {
+        const visit = data?.statement?.visits?.[0];
+        if (visit && !controller.signal.aborted) setLastVisit({ ...visit, count: data.statement.visits.length });
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [selectedCustomer]);
+
+  const previewKey = (customer?: Customer) => customer ? `${customer.email}|${customer.phone}` : '';
+  useEffect(() => {
+    const customer = customers[activeCustomer];
+    const key = previewKey(customer);
+    if (!customer || !key || key in previews || (!customer.email && !customer.phone)) return;
+    const controller = new AbortController();
+    fetch(`/api/booking?${new URLSearchParams({ view: 'customer-statement', email: customer.email, phone: customer.phone })}`, { signal: controller.signal })
+      .then((response) => response.ok ? response.json() : null)
+      .then((data) => {
+        const visit = data?.statement?.visits?.[0];
+        if (!controller.signal.aborted) setPreviews((current) => ({ ...current, [key]: visit ? { count: data.statement.visits.length, date: visit.date, therapistName: visit.therapistName, serviceName: visit.serviceName } : null }));
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [activeCustomer, customers]);
+
   const selectCustomer = (customer: Customer) => {
     setName(customer.name);
     setEmail(customer.email);
@@ -101,6 +145,22 @@ export default function QuickBooking(props: Props) {
     setSearchOpen(false);
     setCustomers([]);
     setActiveCustomer(-1);
+  };
+
+  const bookAgain = (visit: Visit) => {
+    const match = activeServices.find((item) => baseServiceName(item.name) === baseServiceName(visit.serviceName));
+    if (match) {
+      const isCouple = couplePackages.includes(match);
+      setCouplePackage(isCouple);
+      setServiceId(String(match.id));
+    }
+    const previous = props.therapists.find((item) => item.active !== false && item.name.trim().toLowerCase() === (visit.therapistName || '').split(',')[0].trim().toLowerCase());
+    setTherapistId(previous ? String(previous.id) : '');
+    setTherapistId2('');
+    const visitBranch = props.branches.find((item) => item.active !== false && (item.name === visit.branchName || (item as { address?: string }).address === visit.branchName));
+    if (visitBranch) setBranchId(String(visitBranch.id));
+    setHistoryOpen(false);
+    setError('');
   };
 
   const toggleCouplePackage = (checked: boolean) => {
@@ -192,14 +252,19 @@ export default function QuickBooking(props: Props) {
             {!searching && !searchError && customers.length === 0 && <p role="status" className="p-2 text-xs text-stone-500">{tr('No matching customers. Enter a new client name and contact details.')}</p>}
             <div id="quick-booking-customers" role="listbox" aria-label={tr('Existing customers')}>
               {customers.map((customer, index) => <button key={`${customer.email}-${customer.phone}`} id={`quick-booking-customer-${index}`} type="button" role="option"
-                aria-selected={activeCustomer === index} onMouseDown={(event) => event.preventDefault()} onClick={() => selectCustomer(customer)}
+                aria-selected={activeCustomer === index} onMouseEnter={() => setActiveCustomer(index)} onMouseDown={(event) => event.preventDefault()} onClick={() => selectCustomer(customer)}
                 className={`block w-full rounded-md px-3 py-2 text-left text-sm hover:bg-blue-50 ${activeCustomer === index ? 'bg-blue-50' : ''}`}>
                 <span className="block font-semibold text-stone-900">{customer.name || customer.email || customer.phone}</span>
                 <span className="block text-xs text-stone-500">{[customer.email, customer.phone].filter(Boolean).join(' / ')}</span>
+                {activeCustomer === index && previews[previewKey(customer)] && <span className="mt-1 block text-[11px] text-emerald-800">{previews[previewKey(customer)]?.count} {tr('visit(s)')} · {tr('Last visit')}: {previews[previewKey(customer)]?.date} · {previews[previewKey(customer)]?.therapistName || tr('Therapist not assigned')}</span>}
               </button>)}
             </div>
           </div>}
         </div>
+        {lastVisit && <details open={historyOpen} onToggle={(event) => setHistoryOpen(event.currentTarget.open)} className="rounded-lg bg-emerald-50 p-3 text-xs text-emerald-900">
+          <summary className="cursor-pointer">{tr('Returning client')} · {lastVisit.count} {tr('visit(s)')}. {tr('Last visit')}: <strong>{lastVisit.date}</strong> {formatTime(lastVisit.time)} · {tr(lastVisit.serviceName)} · {lastVisit.therapistName || tr('Therapist not assigned')} <span className="font-bold underline">{tr('View full history & receipts')}</span></summary>
+          {historyOpen && selectedCustomer && <div className="mt-3 text-stone-800"><CustomerVisits customerName={selectedCustomer.name} email={selectedCustomer.email.trim().toLowerCase()} phone={selectedCustomer.phone} onPrintReceipt={props.onPrintReceipt} onBookAgain={bookAgain} /></div>}
+        </details>}
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="block text-xs font-bold text-stone-700">{tr('Email')}<input type="email" autoComplete="email" required={!phone.trim()} maxLength={254} value={email} onChange={(event) => {
             setEmail(event.target.value);
@@ -218,15 +283,15 @@ export default function QuickBooking(props: Props) {
           <span>{tr('Couple massage (2 people)')}<span className="mt-1 block text-xs font-normal text-stone-600">{tr('Two massages at the same start time, both 60 or both 90 minutes. Uses the existing couple package price.')}</span></span>
         </label>
         <div className="grid grid-cols-2 gap-3">
-          <label className="text-xs font-bold text-stone-700">{tr('Therapist')}<select required value={validTherapistId} onChange={(event) => setTherapistId(event.target.value)} className={inputClass}><option value="">{tr('Choose therapist')}</option>{therapists.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
-          <label className="text-xs font-bold text-stone-700">{tr('Time')}<select required value={validTime} onChange={(event) => setTime(event.target.value)} className={inputClass}><option value="">{tr('Choose time')}</option>{availableTimes.map((value) => <option key={value} value={value}>{formatTime(value)}</option>)}</select></label>
-          {couple && <label className="col-span-2 text-xs font-bold text-stone-700">{tr('Second therapist')}<select required value={validTherapistId2} onChange={(event) => setTherapistId2(event.target.value)} className={inputClass}><option value="">{tr('Choose a different therapist')}</option>{therapists.filter((item) => String(item.id) !== validTherapistId).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
-          <label className="text-xs font-bold text-stone-700">{tr('Date')}<input type="date" required value={date} onChange={(event) => setDate(event.target.value)} className={inputClass} /></label>
-          <label className="text-xs font-bold text-stone-700">{tr('Branch')}<select required value={branchId} onChange={(event) => setBranchId(event.target.value)} className={inputClass}>{props.branches.filter((item) => item.active !== false).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
           <label className="col-span-2 text-xs font-bold text-stone-700">{tr(couplePackage ? 'Couple package' : 'Service')}<select required value={service ? serviceId : ''} onChange={(event) => { setServiceId(event.target.value); setTherapistId2(''); }} className={inputClass}>
             <option value="">{tr(couplePackage ? 'Choose a couple package' : 'Choose a service')}</option>
             {selectableServices.map((item) => <option key={item.id} value={item.id}>{tr(item.name)}{couplePackage && item.price !== undefined ? ` - $${item.price.toFixed(2)}` : ''}</option>)}
           </select></label>
+          <label className="text-xs font-bold text-stone-700">{tr('Date')}<input type="date" required value={date} onChange={(event) => setDate(event.target.value)} className={inputClass} /></label>
+          <label className="text-xs font-bold text-stone-700">{tr('Branch')}<select required value={branchId} onChange={(event) => setBranchId(event.target.value)} className={inputClass}>{props.branches.filter((item) => item.active !== false).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+          <label className="text-xs font-bold text-stone-700">{tr('Time')}<select required value={validTime} onChange={(event) => setTime(event.target.value)} className={inputClass}><option value="">{tr('Choose time')}</option>{availableTimes.map((value) => <option key={value} value={value}>{formatTime(value)}</option>)}</select></label>
+          <label className="text-xs font-bold text-stone-700">{tr('Therapist')}<select required value={validTherapistId} onChange={(event) => setTherapistId(event.target.value)} className={inputClass}><option value="">{tr('Choose therapist')}</option>{therapists.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+          {couple && <label className="col-span-2 text-xs font-bold text-stone-700">{tr('Second therapist')}<select required value={validTherapistId2} onChange={(event) => setTherapistId2(event.target.value)} className={inputClass}><option value="">{tr('Choose a different therapist')}</option>{therapists.filter((item) => String(item.id) !== validTherapistId).map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
         </div>
         {couplePackage && couplePackages.length === 0 && <p role="alert" className="text-xs text-amber-800">{tr('No active 60- or 90-minute couple packages are available. Configure a couple package in Services or turn off couple booking.')}</p>}
         {couple && validTime && !availability.loading && !availability.error && therapists.length < 2 && <p role="alert" className="text-xs text-amber-800">{tr('Two different therapists must be available at the same time for a couple massage. Choose another time.')}</p>}

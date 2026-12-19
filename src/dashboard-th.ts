@@ -215,6 +215,8 @@ export const dashboardThai: Record<string, string> = {
   'Live appointments and quick manual booking.': 'นัดหมายแบบเรียลไทม์และบันทึกการจองด่วน',
   'Search appointments': 'ค้นหานัดหมาย',
   'Calendar view': 'มุมมองปฏิทิน',
+  'Collect patient health history during online booking': 'เก็บประวัติสุขภาพของผู้ป่วยระหว่างการจองออนไลน์',
+  'When off, the health history form is hidden from the customer booking page. Staff can still collect it from Patient History.': 'เมื่อปิด แบบฟอร์มประวัติสุขภาพจะไม่แสดงในหน้าการจองของลูกค้า เจ้าหน้าที่ยังเก็บข้อมูลได้จากประวัติผู้ป่วย',
   'Minimum booking notice (minutes)': 'เวลาขั้นต่ำสำหรับการจองล่วงหน้า (นาที)',
   'Customers can only book slots this many minutes from now. Default: 15 minutes. Use 0 to allow immediate bookings; past slots are never available.': 'ลูกค้าต้องจองล่วงหน้าอย่างน้อยตามจำนวนนาทีนี้ ค่าเริ่มต้นคือ 15 นาที ตั้งค่าเป็น 0 เพื่อให้จองได้ทันที แต่ไม่สามารถจองเวลาที่ผ่านไปแล้วได้',
   'Fit calendar to screen': 'ขยายปฏิทินเต็มหน้าจอ',

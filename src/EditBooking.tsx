@@ -88,8 +88,7 @@ export default function EditBooking({ booking, services, therapists, times, bran
   const submitting = useRef(false);
   const locked = Boolean(booking.receiptNumber || booking.paymentLocked);
   const service = services.find((item) => String(item.id) === form.serviceId);
-  const durationMinutes = (service?.duration ?? booking.durationMinutes ?? 60) +
-    (form.hotStoneAddOn && hotStoneAddOnService ? Number(hotStoneAddOnService.duration) || 0 : 0);
+  const durationMinutes = service?.duration ?? booking.durationMinutes ?? 60;
   const availableTimes = form.date ? dashboardAppointmentTimes(durationMinutes) : times;
   const availability = useTherapistAvailability({
     branchId, date: form.date, time: form.time,

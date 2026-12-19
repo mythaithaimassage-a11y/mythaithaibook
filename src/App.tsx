@@ -13,12 +13,13 @@ import {
   TrendingUp, ChevronLeft, ChevronRight, AlertCircle, Sparkles, ShieldCheck, Check, X,
   DollarSign, Users, Award, Briefcase, RefreshCw, Layers, CheckSquare, Stethoscope, Database,
   Menu, Home, CalendarDays, UserRound, BarChart3, ChevronRight as ChevronRightIcon, Maximize2, Minimize2,
-  Megaphone, ReceiptText, Download, Eye, MousePointerClick, Upload, Crown, Star, CalendarX, CalendarOff, Ban, Copy, UserCheck, Bell
+  Megaphone, ReceiptText, Download, Eye, MousePointerClick, Upload, Crown, Star, CalendarX, CalendarOff, Ban, Copy, UserCheck, Bell, RotateCcw
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import WixContacts from './WixContacts';
 import WixBookings from './WixBookings';
 import PackageTracking from './PackageTracking';
+import CustomerVisits from './CustomerVisits';
 import ClearBookingHistory from './ClearBookingHistory';
 import WixCalendarSync from './WixCalendarSync';
 import QuickBooking from './QuickBooking';
@@ -131,11 +132,13 @@ const DEFAULT_BUSINESS_PROFILE = {
   photoUrl: '',
   therapistBufferMinutes: '15',
   minimumBookingNoticeMinutes: '15',
+  collectPatientHistoryOnBooking: 'false',
 };
 
 function useBusinessBranding() {
   const [businessName, setBusinessName] = useState(DEFAULT_BUSINESS_PROFILE.businessName);
   const [photoUrl, setPhotoUrl] = useState('');
+  const [collectPatientHistory, setCollectPatientHistory] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -151,6 +154,7 @@ function useBusinessBranding() {
         if (isCurrent) {
           setBusinessName(data.businessName);
           setPhotoUrl(typeof data.photoUrl === 'string' ? data.photoUrl : '');
+          setCollectPatientHistory(data.collectPatientHistoryOnBooking === true);
           setError('');
         }
       } catch {
@@ -166,7 +170,7 @@ function useBusinessBranding() {
     };
   }, []);
 
-  return { businessName, photoUrl, error };
+  return { businessName, photoUrl, collectPatientHistory, error };
 }
 
 function BusinessPhoto({ businessName, photoUrl, className }) {
@@ -2475,7 +2479,7 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
     return params.get('confirmed') === '1';
   });
   const [portalMode, setPortalMode] = useState(manageDeepLink.history ? 'history' : manageDeepLink.open ? 'manage' : 'book');
-  const { businessName, photoUrl, error: brandingError } = useBusinessBranding();
+  const { businessName, photoUrl, collectPatientHistory, error: brandingError } = useBusinessBranding();
   const { translate: tr, locale } = useTranslation();
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -2602,8 +2606,7 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
 
   const isCoupleService = /couple/i.test(bookingData.service?.name || '');
 
-  const requestedDurationMinutes = (Number(bookingData.service?.duration) || 60) +
-    (bookingData.hotStoneAddOn && hotStoneAddOnService ? Number(hotStoneAddOnService.duration) || 0 : 0);
+  const requestedDurationMinutes = Number(bookingData.service?.duration) || 60;
   const appointmentTimes = bookingData.branch && bookingData.date
     ? branchAppointmentTimes(bookingData.branch, bookingData.date, requestedDurationMinutes) : [];
   const slotAvailability = useBookingSlotAvailability({
@@ -2808,7 +2811,7 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
 
   const financials = calculateFinancials();
 
-  const medicalHistorySkipped = bookingData.intake.historyMode === 'skip';
+  const medicalHistorySkipped = !collectPatientHistory || bookingData.intake.historyMode === 'skip';
   const historyComplete = bookingData.intake.preCollectionConsent && bookingData.intake.consent
     && bookingData.intake.signature.trim() && bookingData.intake.signatureDate;
   const findHistoryBooking = async (event) => {
@@ -2869,8 +2872,7 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
       ? `${customerFullName} & ${bookingData.guestTwoName.trim()}`
       : customerFullName;
     const hotStoneSelected = bookingData.hotStoneAddOn && hotStoneAddOnService;
-    // The add-on needs its own chair time, so it extends the calendar block.
-    const bookingDurationMinutes = bookingData.service.duration + (hotStoneSelected ? hotStoneAddOnService.duration : 0);
+    const bookingDurationMinutes = bookingData.service.duration;
     const bookingServiceName = hotStoneSelected
       ? `${bookingData.service.name} + ${hotStoneAddOnService.name}`
       : bookingData.service.name;
@@ -3179,7 +3181,7 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
                 <span className="text-sm">
                   <span className="font-bold text-stone-900">Add {hotStoneAddOnService.name} — +${hotStoneAddOnService.price}</span>
                   <span className="block text-xs text-stone-600 mt-0.5">
-                    {hotStoneAddOnService.description} Adds {hotStoneAddOnService.duration} minutes to your appointment.
+                    {hotStoneAddOnService.description}
                   </span>
                 </span>
               </label>
@@ -3405,7 +3407,7 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
         {/* STEP 3: Contact Details */}
         {((portalMode === 'book' && step === 3) || (portalMode === 'history' && historyBooking && !historySaved)) && (
           <div className="space-y-6">
-            {portalMode === 'book' && (
+            {portalMode === 'book' && collectPatientHistory && (
               <label className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
                 <input type="checkbox" checked={medicalHistorySkipped} onChange={(e) => updateIntake('historyMode', e.target.checked ? 'skip' : 'new')} className="mt-1" />
                 <span><strong>Skip medical history for now</strong><br />You must complete it before treatment. After booking, use “Medical history only” with your booking reference and email, or complete it at the clinic.</span>
@@ -3927,7 +3929,7 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
                 {paymentSkipped
                   ? 'Cancel at least 24 hours before your appointment. Cancelling within 24 hours may incur a fee. Rescheduling is always free.'
                   : `You are paying $${financials.deposit.toFixed(2)} online today. Cancel at least 24 hours before your appointment for a full refund of that payment. Cancelling within 24 hours does not qualify for a refund. Rescheduling never issues a refund, regardless of timing.`}{' '}
-                A cancel/reschedule link is included in your confirmation email, or use the "Manage an existing booking" link above.
+                MY THAI THAI offers non-RMT massage (not Registered Massage Therapy). A link to view, modify or cancel your appointment is included in your confirmation email, or use the "Manage an existing booking" link above.
               </span>
             </div>
 
@@ -4044,7 +4046,7 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
               </div>
             )}
 
-            {medicalHistorySkipped && (
+            {medicalHistorySkipped && collectPatientHistory && (
               <div role="status" className="mx-auto max-w-md rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
                 Medical history still needs to be completed before treatment.
                 <button type="button" onClick={() => {
@@ -6552,10 +6554,18 @@ function AdminPortal({
     }
   };
 
-  const openQuickBooking = (time = '') => {
+  const openQuickBooking = (time = '', prefill = undefined) => {
     setQuickBookingNotice('');
     const slotBranch = calendarBranch === 'all' && time ? calendarBusinessBranches[0] : null;
-    setQuickBooking({ date: calendarDate, branchId: slotBranch ? String(slotBranch.id) : calendarBranch, therapistId: calendarTherapist, time });
+    setQuickBooking({ date: calendarDate, branchId: slotBranch ? String(slotBranch.id) : calendarBranch, therapistId: calendarTherapist, time, prefill });
+  };
+  const bookAgain = (booking) => {
+    setSelectedCalendarEvent(null);
+    openQuickBooking('', {
+      customer: { name: booking.customerName || '', email: (booking.email || '').trim().toLowerCase(), phone: booking.phone || '' },
+      serviceName: booking.serviceName,
+      therapistName: booking.therapistName,
+    });
   };
   const openCalendarWorkSchedule = async (branchId = calendarBranch, date = calendarDate) => {
     setCalendarFullscreenError('');
@@ -6612,7 +6622,7 @@ function AdminPortal({
   };
 
   useEffect(() => {
-    if (activeTab === 'availability') loadUnavailability();
+    if (activeTab === 'work-schedule') loadUnavailability();
   }, [activeTab]);
 
   const createUnavailabilityBlock = async (event) => {
@@ -6775,8 +6785,7 @@ function AdminPortal({
     { id: 'services', label: 'Service catalogue', icon: Layers, section: 'Manage' },
     { id: 'staff', label: 'Staff', icon: Users, section: 'Manage' },
     { id: 'branches', label: 'Branches', icon: MapPin, section: 'Manage' },
-    { id: 'availability', label: 'Availability', icon: CalendarX, section: 'Manage' },
-    { id: 'work-schedule', label: 'Work schedule', icon: CalendarDays, section: 'Manage' },
+    { id: 'work-schedule', label: 'Schedule & time off', icon: CalendarDays, section: 'Manage' },
     { id: 'patient-history', label: 'Patients', icon: UserRound, section: 'Manage' },
     { id: 'wix-contacts', label: 'Wix contacts import', icon: Upload, section: 'Manage' },
     { id: 'wix-bookings', label: 'Wix bookings import', icon: Database, section: 'Manage' },
@@ -6813,8 +6822,7 @@ function AdminPortal({
     services: t.services,
     staff: t.staff,
     branches: 'Branches',
-    availability: 'Availability',
-    'work-schedule': 'Work schedule',
+    'work-schedule': 'Schedule & time off',
     'patient-history': 'Patient Summary',
     'wix-contacts': 'Historical Wix contacts',
     'wix-bookings': 'Historical Wix bookings',
@@ -7163,7 +7171,7 @@ function AdminPortal({
               {tr(deleteBookingError)}
             </div>
           )}
-          <AppointmentList bookings={scheduleBookings} defaultOrder="asc" onOpen={openAppointmentDetails} onEdit={openBookingEditor}
+          <AppointmentList bookings={scheduleBookings} defaultOrder="asc" onOpen={openAppointmentDetails} onEdit={openBookingEditor} onBookAgain={(booking) => { setActiveTab('calendar'); bookAgain(booking); }}
             onDelete={dashboardUser.role === 'owner' ? deleteBooking : undefined} deletingId={deletingBookingId} loading={isLoadingBookings} />
           {dashboardUser.role === 'owner' && <details className="rounded-xl border border-slate-200 text-xs text-slate-500">
             <summary className="cursor-pointer px-4 py-3 font-semibold">{tr("Booking history tools")}</summary>
@@ -7214,7 +7222,7 @@ function AdminPortal({
                     void openCalendarWorkSchedule();
                   }} className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left hover:bg-blue-50"><CalendarDays aria-hidden="true" className="h-4 w-4 shrink-0" />{tr("Work schedule")}</button>
                   {dashboardUser.role === 'owner' && <>
-                    <button type="button" onClick={() => setActiveTab('availability')} className="w-full rounded-lg px-3 py-2 text-left hover:bg-blue-50">{tr("Staff availability")}</button>
+                    <button type="button" onClick={() => setActiveTab('work-schedule')} className="w-full rounded-lg px-3 py-2 text-left hover:bg-blue-50">{tr("Schedule & time off")}</button>
                     <button type="button" onClick={() => setActiveTab('services')} className="w-full rounded-lg px-3 py-2 text-left hover:bg-blue-50">{tr("Services")}</button>
                   </>}
                 </div>
@@ -7236,7 +7244,7 @@ function AdminPortal({
                         branchName: branches.find((item) => String(item.id) === calendarBranch)?.name || '',
                         date: calendarDate,
                       }));
-                      setActiveTab('availability');
+                      setActiveTab('work-schedule');
                     }} className="w-full px-4 py-3 text-left hover:bg-blue-50">{tr("Blocked staff time")}</button>
                     <button type="button" onClick={() => { addServiceRow(); setActiveTab('services'); }} className="w-full border-t border-stone-100 px-4 py-3 text-left hover:bg-blue-50">{tr("Create New Service")}</button>
                   </>}
@@ -7278,6 +7286,7 @@ function AdminPortal({
           </div>
           {calendarFullscreenError && <p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-2 text-xs text-red-800">{tr(calendarFullscreenError)}</p>}
           {showTodayAvailability && !calendarFullscreen && resolvedCalendarViewMode !== 'agenda' && <TodayWorkSchedule
+            canManageTimeOff={dashboardUser.role === 'owner'}
             branches={dashboardBranches.filter((branch) => branch.active !== false)}
             therapists={therapists.filter((therapist) => therapist.active !== false)}
             initialBranchId={calendarBranch}
@@ -7540,7 +7549,7 @@ function AdminPortal({
             </div>
           </details>}
           {resolvedCalendarViewMode === 'agenda' && <div className={`calendar-agenda ${calendarFullscreen ? 'min-h-0 flex-1 overflow-y-auto' : ''}`}>
-            <AppointmentList bookings={agendaBookings} defaultOrder="asc" onOpen={openAppointmentDetails} onEdit={openBookingEditor}
+            <AppointmentList bookings={agendaBookings} defaultOrder="asc" onOpen={openAppointmentDetails} onEdit={openBookingEditor} onBookAgain={(booking) => { setActiveTab('calendar'); bookAgain(booking); }}
               onDelete={dashboardUser.role === 'owner' ? deleteBooking : undefined} deletingId={deletingBookingId} loading={isLoadingCalendar} />
           </div>}
         </div>
@@ -7553,6 +7562,7 @@ function AdminPortal({
 
       {activeTab === 'calendar' && calendarAvailabilityOpen && createPortal(
         <CalendarAvailability
+          canManageTimeOff={dashboardUser.role === 'owner'}
           error={calendarFullscreenError}
           initialDate={calendarDate}
           initialBranchId={calendarBranch}
@@ -7594,6 +7604,7 @@ function AdminPortal({
         services={services}
         therapists={therapists}
         times={AVAILABLE_TIMES}
+        onPrintReceipt={printIssuedReceipt}
         onClose={() => setQuickBooking(null)}
         onSaved={async ({ date, branchId, therapistId, notice }) => {
           setQuickBooking(null);
@@ -8167,11 +8178,11 @@ function AdminPortal({
       />}
 
       {/* TAB CONTENT: AVAILABILITY */}
-      {activeTab === 'availability' && (
+      {activeTab === 'work-schedule' && dashboardUser.role === 'owner' && (
         <div className="space-y-4">
           <div className="bg-white rounded-2xl p-6 border border-stone-200 shadow-sm space-y-4">
             <div>
-              <h2 className="text-lg font-bold text-stone-900">{tr("Availability")}</h2>
+              <h2 className="text-lg font-bold text-stone-900">{tr("Time off & closures")}</h2>
               <MobileHelp><p className="text-xs text-stone-500">{tr("Block off business-wide closures or a single therapist's breaks/time off. Blocks automatically stop new bookings and show up on the Booking Calendar and in the therapist portal.")}</p></MobileHelp>
             </div>
             <form onSubmit={createUnavailabilityBlock} className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -9284,6 +9295,13 @@ function AdminPortal({
                     </label>
                   ))}
                 </div>
+                <label className="flex items-start gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-800">
+                  <input type="checkbox" className="mt-1" checked={businessProfile.collectPatientHistoryOnBooking === 'true'} onChange={(event) => {
+                    setBusinessProfile((profile) => ({ ...profile, collectPatientHistoryOnBooking: event.target.checked ? 'true' : 'false' }));
+                    setBusinessProfileMessage('');
+                  }} />
+                  <span><strong>{tr("Collect patient health history during online booking")}</strong><span className="mt-1 block text-xs leading-5 text-slate-500">{tr("When off, the health history form is hidden from the customer booking page. Staff can still collect it from Patient History.")}</span></span>
+                </label>
                 <div className="flex flex-col-reverse gap-3 border-t border-slate-100 pt-5 sm:flex-row sm:items-center sm:justify-between">
                   <p className="inline-flex items-start gap-1.5 text-xs leading-5 text-slate-500"><Database className="mt-0.5 h-3.5 w-3.5 shrink-0" />{tr("Profile details are stored in your connected database and available when you sign in on another device.")}</p>
                   <button type="submit" disabled={isSavingBusinessProfile || !hasLoadedBusinessProfile} className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-950 px-5 py-3 text-sm font-bold text-white shadow-md shadow-emerald-950/10 transition hover:bg-emerald-800 disabled:cursor-wait disabled:opacity-60">
@@ -9418,6 +9436,7 @@ function AdminPortal({
                       {deletingPatientHistoryKey === `${selectedPatientHistory.bookingId}-${selectedPatientHistory.createdAt}` ? tr("Clearing...") : tr("Clear this record")}
                     </button>
                   </div>
+                  <CustomerVisits onBookAgain={(visit) => { setActiveTab('calendar'); openQuickBooking('', { customer: { name: selectedPatientHistory.patientName, email: (selectedPatientHistory.email || '').trim().toLowerCase(), phone: selectedPatientHistory.phone || '' }, serviceName: visit.serviceName, therapistName: visit.therapistName }); }} customerName={selectedPatientHistory.patientName} email={(selectedPatientHistory.email || '').trim().toLowerCase()} phone={selectedPatientHistory.phone || ''} onPrintReceipt={printIssuedReceipt} />
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                     {[
                       ['Conditions flagged', selectedConditionFlags.length, 'bg-red-50 text-red-800'],
@@ -9583,6 +9602,7 @@ function AdminPortal({
                     <div className="flex flex-wrap gap-2">
                       <button type="button" disabled={!booking.email} onClick={() => setCommunicationBookingId(booking.id)} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-bold text-sky-900 disabled:opacity-50"><Mail aria-hidden="true" className="h-4 w-4" />{tr('Email history & open status')}</button>
                       <button type="button" disabled={Boolean(cancellingBookingId)} onClick={() => openBookingEditor(booking)} className="rounded-lg border border-emerald-300 px-3 py-2 text-xs font-bold text-emerald-900 disabled:opacity-50">{tr("Edit booking")}</button>
+                      <button type="button" onClick={() => bookAgain(booking)} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-emerald-800 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-900"><RotateCcw aria-hidden="true" className="h-4 w-4" />{tr("Book again")}</button>
                       {['owner', 'branch_manager', 'branch_receptionist'].includes(dashboardUser.role) && !['Cancelled', 'Completed', 'No Show'].includes(booking.status) && (
                         <button type="button" disabled={Boolean(cancellingBookingId)} onClick={() => cancelCalendarAppointment(booking)} className="rounded-lg border border-rose-300 px-3 py-2 text-xs font-bold text-rose-800 hover:bg-rose-50 disabled:opacity-50">{tr(cancellingBookingId === booking.id ? "Cancelling..." : "Cancel appointment")}</button>
                       )}

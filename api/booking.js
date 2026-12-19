@@ -11,6 +11,7 @@ import { createPackageStore, historicalPackageVisit, readPackageUsage, packageRe
 import { createBookingHistoryStore } from '../lib/booking-history.js';
 import { syncWixCalendarBatch } from '../lib/wix-calendar.js';
 import { searchBookingCustomers } from '../lib/customer-search.js';
+import { customerStatement, statementEmail, statementMimeMessage } from '../lib/customer-statement.js';
 import { customerTypeForBooking } from '../lib/customer-type.js';
 import { isCoupleCandidate, branchesMatch } from '../lib/couple-pairing.js';
 import { applySavedTherapistAliases, parseTherapistAliases, planTherapistRename, readTherapistAliases, renameTherapistBookingBatch, renameTherapistLabel, saveTherapistAlias } from '../lib/therapist-rename.js';
@@ -94,7 +95,7 @@ const SQUARE_WEBHOOK_NOTIFICATION_URL = process.env.SQUARE_WEBHOOK_NOTIFICATION_
 const SQUARE_API_VERSION = '2024-08-21';
 const GOOGLE_PLACES_API_KEY = process.env.GOOGLE_PLACES_API_KEY || '';
 const GOOGLE_PLACE_ID = process.env.GOOGLE_PLACE_ID || '';
-const BUSINESS_PROFILE_FIELDS = ['businessName', 'legalName', 'tagline', 'email', 'phone', 'website', 'address', 'taxRegistrationNumber', 'photoUrl', 'therapistBufferMinutes', 'minimumBookingNoticeMinutes'];
+const BUSINESS_PROFILE_FIELDS = ['businessName', 'legalName', 'tagline', 'email', 'phone', 'website', 'address', 'taxRegistrationNumber', 'photoUrl', 'therapistBufferMinutes', 'minimumBookingNoticeMinutes', 'collectPatientHistoryOnBooking'];
 const LEGACY_BUSINESS_PROFILE_FIELDS = ['businessName', 'tagline', 'email', 'phone', 'website', 'address'];
 const DEFAULT_BUSINESS_PROFILE = {
   businessName: 'MY THAI THAI',
@@ -108,6 +109,7 @@ const DEFAULT_BUSINESS_PROFILE = {
   photoUrl: '',
   therapistBufferMinutes: '15',
   minimumBookingNoticeMinutes: '15',
+  collectPatientHistoryOnBooking: 'false',
 };
 const BRANCH_FIELDS = ['ID', 'Name', 'Address', 'City', 'Phone', 'Active', 'Updated At', 'Collects Deposit', 'Allow Clinic Payment', 'Allow Deposit Payment', 'Allow Full Payment', 'Business Hours'];
 const DEFAULT_BRANCHES = [
@@ -2196,13 +2198,13 @@ async function ensureBusinessProfileSheet(sheets) {
   }
   const header = await sheets.spreadsheets.values.get({
     spreadsheetId,
-    range: 'BusinessProfile!A1:K1',
+    range: 'BusinessProfile!A1:L1',
   });
   const headerRow = header.data.values?.[0] || [];
   if (BUSINESS_PROFILE_FIELDS.some((field, index) => headerRow[index] !== field) || headerRow.length !== BUSINESS_PROFILE_FIELDS.length) {
     const previousValues = await sheets.spreadsheets.values.get({
       spreadsheetId,
-      range: 'BusinessProfile!A2:K2',
+      range: 'BusinessProfile!A2:L2',
     });
     const previousRow = previousValues.data.values?.[0] || [];
     const previousProfile = Object.fromEntries(headerRow.map((field, index) => [field, previousRow[index]]));
@@ -2215,14 +2217,14 @@ async function ensureBusinessProfileSheet(sheets) {
     ));
     await sheets.spreadsheets.values.update({
       spreadsheetId,
-      range: 'BusinessProfile!A1:K1',
+      range: 'BusinessProfile!A1:L1',
       valueInputOption: 'RAW',
       requestBody: { values: [BUSINESS_PROFILE_FIELDS] },
     });
     if (hasKnownProfileHeader || previousRow.some((value) => value !== undefined && value !== '')) {
       await sheets.spreadsheets.values.update({
         spreadsheetId,
-        range: 'BusinessProfile!A2:K2',
+        range: 'BusinessProfile!A2:L2',
         valueInputOption: 'RAW',
         requestBody: { values: [migratedProfile] },
       });
@@ -2235,7 +2237,7 @@ async function getBusinessProfile(sheets) {
     await ensureBusinessProfileSheet(sheets);
     const result = await sheets.spreadsheets.values.get({
       spreadsheetId: process.env.GOOGLE_SPREADSHEET_ID,
-      range: 'BusinessProfile!A1:K2',
+      range: 'BusinessProfile!A1:L2',
     });
     const row = result.data.values?.[1] || [];
     return Object.fromEntries(BUSINESS_PROFILE_FIELDS.map((field, index) => [
@@ -2897,7 +2899,7 @@ async function readAppointmentConfigFromSheets(sheets) {
   const hasTherapistAliases = (metadata.data.sheets || [])
     .some((sheet) => sheet.properties?.title === 'TherapistAliases');
   const ranges = [
-    'BusinessProfile!A1:K2',
+    'BusinessProfile!A1:L2',
     'Services!A2:K',
     'Therapists!A2:J',
     'StaffWorkSchedule!A:I',
@@ -4690,7 +4692,7 @@ function validateBusinessProfile(input) {
     throw new Error('Business name is required and must be 100 characters or fewer');
   }
   for (const field of BUSINESS_PROFILE_FIELDS.slice(1)) {
-    if (field === 'therapistBufferMinutes' || field === 'minimumBookingNoticeMinutes') continue;
+    if (['therapistBufferMinutes', 'minimumBookingNoticeMinutes', 'collectPatientHistoryOnBooking'].includes(field)) continue;
     const maxLength = field === 'photoUrl' ? 2048 : 250;
     if (profile[field].length > maxLength) {
       throw new Error(`${field} must be ${maxLength} characters or fewer`);
@@ -4704,6 +4706,7 @@ function validateBusinessProfile(input) {
   profile.minimumBookingNoticeMinutes = String(minimumBookingNoticeMinutes({
     minimumBookingNoticeMinutes: input?.minimumBookingNoticeMinutes ?? DEFAULT_BUSINESS_PROFILE.minimumBookingNoticeMinutes,
   }));
+  profile.collectPatientHistoryOnBooking = String(input?.collectPatientHistoryOnBooking) === 'true' ? 'true' : 'false';
   if (profile.email && !/^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(profile.email)) {
     throw new Error('Enter a valid business email address');
   }
@@ -4770,7 +4773,7 @@ async function sendGmailConfirmation(gmail, payload) {
   const subject = `Your MY THAI THAI appointment is confirmed - ${payload.id}`;
   const manageUrl = String(payload.manageUrl || '');
   const historyUrl = manageUrl.replace('?manage=1&', '?history=1&');
-  const historyReminder = payload.skipPatientHistory
+  const historyReminder = payload.skipPatientHistory && !payload.historyCollectionDisabled
     ? {
       text: 'Medical history is required before treatment. You chose to complete it later. Please fill it in using Medical history only on our booking page or at the clinic.',
       html: '<strong>Medical history is required before treatment.</strong> You chose to complete it later. Please fill it in using Medical history only on our booking page or at the clinic.',
@@ -4786,6 +4789,8 @@ async function sendGmailConfirmation(gmail, payload) {
   // Customers who already paid online have money at stake, so the refund rule is
   // stated explicitly for them rather than in general terms.
   const paidOnline = Number(payload.paidAmount) > 0;
+  const nonRmtNotice = payload.isRmtService ? ''
+    : 'Please note: MY THAI THAI offers non-RMT massage. This appointment is a traditional/relaxation massage and is not Registered Massage Therapy, so it is not eligible for RMT insurance receipts.';
   const policyLines = [
     paidOnline
       ? `This appointment includes a $${payload.paidAmount} online payment. Cancel at least 24 hours before your appointment time to receive a full refund of that payment. Cancelling less than 24 hours before your appointment does not qualify for a refund.`
@@ -4819,11 +4824,12 @@ async function sendGmailConfirmation(gmail, payload) {
       ...(historyUrl ? [historyUrl] : []),
     ] : []),
     '',
+    ...(nonRmtNotice ? [nonRmtNotice, ''] : []),
     'CANCELLATION POLICY',
     ...policyLines,
     '',
     ...(manageUrl
-      ? ['CANCEL OR RESCHEDULE', 'Manage this appointment at any time here:', manageUrl, `You will be asked for your booking reference (${payload.id}) and this email address.`, '']
+      ? ['VIEW, MODIFY OR CANCEL YOUR APPOINTMENT', 'Click here to view, modify or cancel your appointment at any time:', manageUrl, `You will be asked for your booking reference (${payload.id}) and this email address.`, '']
       : ['To cancel or reschedule, use the "Manage an existing booking" link on our booking page.', '']),
     'Thank you for choosing MY THAI THAI.',
   ].join('\n');
@@ -4869,6 +4875,7 @@ async function sendGmailConfirmation(gmail, payload) {
           <tr><td style="padding:0 36px 30px;">
             <p style="margin:0 0 8px;color:#625f56;line-height:1.6;">Your visit has been added to the therapist calendar. Please keep your booking reference <strong>${escapeHtml(payload.id)}</strong> for your records.</p>
             ${historyReminder ? `<p style="margin:12px 0;color:#7a5a12;line-height:1.6;">${historyReminder.html}${historyUrl ? ` <a href="${escapeHtml(historyUrl)}">${historyReminder.linkText}</a>` : ''}</p>` : ''}
+            ${nonRmtNotice ? `<p style="margin:12px 0;padding:12px 14px;background:#eef4f1;border-radius:10px;color:#31594b;font-size:13px;line-height:1.6;"><strong>Please note:</strong> MY THAI THAI offers <strong>non-RMT massage</strong>. This appointment is a traditional/relaxation massage and is not Registered Massage Therapy, so it is not eligible for RMT insurance receipts.</p>` : ''}
             <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:18px 0 0;background:#fdf6e7;border:1px solid #f0dfb5;border-radius:10px;">
               <tr><td style="padding:16px 18px;">
                 <p style="margin:0 0 8px;font-size:14px;font-weight:700;color:#7a5a12;">Cancellation policy</p>
@@ -4877,10 +4884,10 @@ async function sendGmailConfirmation(gmail, payload) {
             </table>
             ${manageUrl ? `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin:18px 0 0;">
               <tr><td align="center" style="padding:4px 0 10px;">
-                <a href="${escapeHtml(manageUrl)}" style="display:inline-block;background:#31594b;color:#ffffff;text-decoration:none;font-weight:700;font-size:14px;padding:13px 26px;border-radius:9px;">Cancel or reschedule this appointment</a>
+                <a href="${escapeHtml(manageUrl)}" style="display:inline-block;background:#31594b;color:#ffffff;text-decoration:none;font-weight:700;font-size:14px;padding:13px 26px;border-radius:9px;">Click here to view, modify or cancel your appointment</a>
               </td></tr>
               <tr><td align="center" style="color:#888477;font-size:12px;line-height:1.6;">You will be asked for your booking reference and this email address.<br><a href="${escapeHtml(manageUrl)}" style="color:#31594b;">${escapeHtml(manageUrl)}</a></td></tr>
-            </table>` : '<p style="margin:14px 0 0;color:#625f56;font-size:13px;line-height:1.6;">To cancel or reschedule, use the &quot;Manage an existing booking&quot; link on our booking page.</p>'}
+            </table>` : '<p style="margin:14px 0 0;color:#625f56;font-size:13px;line-height:1.6;">To view, modify or cancel, use the &quot;Manage an existing booking&quot; link on our booking page.</p>'}
             <p style="margin:18px 0 0;color:#31594b;font-weight:600;">Thank you for choosing MY THAI THAI.</p>
           </td></tr>
           <tr><td style="padding:16px 36px;background:#f7f6f2;color:#888477;font-size:12px;text-align:center;">MY THAI THAI · We look forward to seeing you</td></tr>
@@ -5277,7 +5284,7 @@ export default async function handler(req, res) {
     const historyViews = ['booking-history-preview', 'clear-booking-history'];
     const wixCalendarViews = ['wix-calendar-sync'];
     const validGetViews = ['', 'calendar', 'patient-history', 'appointment-notes', 'business-profile', 'business-name', 'square-config', 'google-reviews', 'branches', 'services', 'therapists', 'staff-work-schedule', 'available-therapists', 'google-ads-report', 'loyalty-program', 'loyalty-dashboard', 'loyalty-eligibility', 'therapist-dashboard', 'therapist-session', 'unsubscribe', 'company-portal', 'company-join', 'find-booking', 'availability', 'unavailability', 'appointment-config-status', 'campaign-log', 'campaign-audience-options', 'review-request-audience', 'appointment-alerts-audience', 'confirm-attendance', 'therapist-accounts', 'wix-contacts', 'dashboard-users'];
-    if (req.method === 'GET' && !validGetViews.includes(view) && !['review-request-reply', 'customer-communications', 'booking-notifications', 'booking-activity', 'therapist-name-merge', 'customer-search', 'wix-contacts-import', 'wix-bookings-import', ...packageViews, ...historyViews, ...wixCalendarViews].includes(view)) {
+    if (req.method === 'GET' && !validGetViews.includes(view) && !['review-request-reply', 'customer-communications', 'booking-notifications', 'booking-activity', 'therapist-name-merge', 'customer-search', 'customer-statement', 'wix-contacts-import', 'wix-bookings-import', ...packageViews, ...historyViews, ...wixCalendarViews].includes(view)) {
       return res.status(404).json({ message: 'Unknown booking view' });
     }
     const ownerOnlyRequest =
@@ -5357,7 +5364,7 @@ export default async function handler(req, res) {
       if (!dashboardSession) return res.status(401).json({ message: 'Dashboard sign-in required' });
       if (!isSameOriginRequest(req)) return res.status(403).json({ message: 'Request origin is not allowed' });
     }
-    if (view === 'customer-search') {
+    if (view === 'customer-search' || view === 'customer-statement' || view === 'customer-statement-email') {
       res.setHeader('Cache-Control', 'no-store');
       if (!dashboardSession) return res.status(401).json({ message: 'Dashboard sign-in required' });
       if ((req.method !== 'GET' || req.headers.origin) && !isSameOriginRequest(req)) {
@@ -5825,6 +5832,28 @@ export default async function handler(req, res) {
         branchNames, search: req.query?.search,
       }));
     }
+    if (view === 'customer-statement' || view === 'customer-statement-email') {
+      const sending = view === 'customer-statement-email';
+      if (req.method !== (sending ? 'POST' : 'GET')) return res.status(405).json({ message: 'Method Not Allowed' });
+      if (sending && !isSameOriginRequest(req)) return res.status(403).json({ message: 'Request origin is not allowed' });
+      const source = sending ? req.body : req.query;
+      let statement;
+      try {
+        const result = await bqFetchBookingRows(getBigQueryClient());
+        statement = customerStatement(result.data.values || [], { email: source?.email, phone: source?.phone }, await getDashboardBranchNames(sheets, dashboardSession));
+      } catch (error) {
+        return res.status(error.statusCode || 500).json({ message: error.message });
+      }
+      const businessProfile = await getBusinessProfile(sheets);
+      if (!sending) return res.status(200).json({ statement, businessProfile });
+      if (!statement.email) return res.status(400).json({ message: 'The customer needs an email address to receive the summary.' });
+      if (!statement.visits.length) return res.status(404).json({ message: 'No visits were found for this customer.' });
+      const content = statementEmail(statement, businessProfile);
+      await sendGmailMessage(createGmailApi(), { userId: 'me', requestBody: { raw: Buffer.from(statementMimeMessage({
+        from: GOOGLE_GMAIL_SENDER_EMAIL, to: statement.email, ...content, boundary: `statement_${crypto.randomBytes(12).toString('hex')}`,
+      })).toString('base64url') } });
+      return res.status(200).json({ sent: true, email: statement.email, visits: statement.visits.length });
+    }
     if (view === 'booking-note') {
       res.setHeader('Cache-Control', 'no-store');
       if (req.method !== 'POST') return res.status(405).json({ message: 'Method Not Allowed' });
@@ -5954,6 +5983,7 @@ export default async function handler(req, res) {
       return res.status(200).json({
         businessName: businessProfile.businessName,
         photoUrl: businessProfile.photoUrl,
+        collectPatientHistoryOnBooking: String(businessProfile.collectPatientHistoryOnBooking) === 'true',
       });
     }
 
@@ -9098,7 +9128,7 @@ export default async function handler(req, res) {
         return res.status(409).json({ message: 'Issued receipts, prepaid packages and membership records lock customer, service, schedule and payment details. You can still edit the shared note and therapist.' });
       }
       const durationMinutes = serviceChanged
-        ? service.duration + (hotStoneAddOn && hotStoneService ? Number(hotStoneService.duration) || 0 : 0)
+        ? service.duration
         : Number(row[12]) || service.duration;
       const startDateTime = parseBookingDateTime(edited.date, edited.time);
       const endDateTime = addMinutes(startDateTime, durationMinutes);
@@ -9747,7 +9777,7 @@ export default async function handler(req, res) {
         await bqLoyaltyValuesUpdate(`LoyaltyLedger!J${rowNumber}`, [[receipt.number]]);
       }
 
-      if (row[20] !== 'sent') {
+      if (row[20] !== 'sent' || req.body?.resend === true) {
         try {
           await sendReceiptEmail(createGmailApi(), booking, receipt, businessProfile);
         } catch (error) {
@@ -10476,7 +10506,7 @@ export default async function handler(req, res) {
         await ensureBusinessProfileSheet(sheets);
         await sheets.spreadsheets.values.update({
           spreadsheetId: process.env.GOOGLE_SPREADSHEET_ID,
-          range: 'BusinessProfile!A2:K2',
+          range: 'BusinessProfile!A2:L2',
           valueInputOption: 'RAW',
           requestBody: { values: [BUSINESS_PROFILE_FIELDS.map((field) => profile[field])] },
         });
@@ -10660,6 +10690,9 @@ export default async function handler(req, res) {
     payload.membershipDiscountAmount = discountAmount.toFixed(2);
     payload.totalAmount = finalTotal.toFixed(2);
     payload.paidAmount = (payload.paymentOption === 'clinic' ? 0 : payload.paymentOption === 'full' ? finalTotal : Math.min(BOOKING_DEPOSIT_AMOUNT, finalTotal)).toFixed(2);
+    const historyCollectionEnabled = String((await getBusinessProfile(sheets)).collectPatientHistoryOnBooking) === 'true';
+    payload.historyCollectionDisabled = !historyCollectionEnabled;
+    if (!historyCollectionEnabled && view !== 'manual-booking') payload.skipPatientHistory = true;
     const patientHistorySkipped = payload.skipPatientHistory === true;
     const patientHistoryReused = !patientHistorySkipped && payload.patientHistory?.reuseExisting === true;
     let patientHistory = patientHistorySkipped ? null : payload.patientHistory;
@@ -10953,6 +10986,7 @@ export default async function handler(req, res) {
       await sendGmailConfirmation(createGmailApi(), {
         ...payload,
         patientHistoryReused,
+        isRmtService: matchedService?.isRmt === true,
         manageUrl: getManageBookingUrl(req, payload.id),
       });
       emailSent = true;

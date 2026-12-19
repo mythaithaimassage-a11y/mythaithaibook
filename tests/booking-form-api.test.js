@@ -31,8 +31,8 @@ test('booking choices persist, skipped history writes nothing, and standalone hi
   let appointmentConfigRows = [];
   let failAppointmentConfigSheetReads = false;
   let appointmentConfigBatchGets = 0;
-  let profileHeaders = ['businessName', 'legalName', 'tagline', 'email', 'phone', 'website', 'address', 'taxRegistrationNumber', 'photoUrl', 'therapistBufferMinutes'];
-  let profileValues = ['Test Clinic', '', '', '', '', '', '', '', '', '15'];
+  let profileHeaders = ['businessName', 'legalName', 'tagline', 'email', 'phone', 'website', 'address', 'taxRegistrationNumber', 'photoUrl', 'therapistBufferMinutes', 'collectPatientHistoryOnBooking'];
+  let profileValues = ['Test Clinic', '', '', '', '', '', '', '', '', '15', 'true'];
   let busyEvents = [];
   let blockRows = [['Block ID']];
   let scheduleRows = [
@@ -79,7 +79,7 @@ test('booking choices persist, skipped history writes nothing, and standalone hi
             valueRanges: ranges.map((range) => ({
               range,
               values: ({
-                'BusinessProfile!A1:K2': [profileHeaders, profileValues],
+                'BusinessProfile!A1:L2': [profileHeaders, profileValues],
                 'Services!A2:K': serviceRows,
                 'Therapists!A2:J': therapistRows,
                 'StaffWorkSchedule!A:I': scheduleRows,
@@ -91,7 +91,7 @@ test('booking choices persist, skipped history writes nothing, and standalone hi
         },
         get: async ({ range }) => {
           if (failAppointmentConfigSheetReads &&
-              /^(BusinessProfile!A1:K[12]|BusinessProfile!A2:K2|Services!A2:K|Therapists!A2:J|StaffWorkSchedule!A1:I1|StaffWorkSchedule!A:I|Unavailability!A1:J1|Unavailability!A:J|TherapistAliases!A:E)$/.test(range)) {
+              /^(BusinessProfile!A1:L[12]|BusinessProfile!A2:L2|Services!A2:K|Therapists!A2:J|StaffWorkSchedule!A1:I1|StaffWorkSchedule!A:I|Unavailability!A1:J1|Unavailability!A:J|TherapistAliases!A:E)$/.test(range)) {
             throw new Error('Synthetic appointment configuration Sheets read after migration');
           }
           if (range === 'TherapistAliases!A:E') return { data: { values: aliasRows } };
@@ -106,17 +106,17 @@ test('booking choices persist, skipped history writes nothing, and standalone hi
           if (range === 'StaffWorkSchedule!A:I') return { data: { values: scheduleRows } };
           if (range === 'Services!A2:K') return { data: { values: serviceRows } };
           if (range === 'Therapists!A2:J') return { data: { values: therapistRows } };
-          if (range === 'BusinessProfile!A1:K1') return { data: { values: [profileHeaders] } };
-          if (range === 'BusinessProfile!A2:K2') return { data: { values: [profileValues] } };
-          if (range === 'BusinessProfile!A1:K2') return { data: { values: [profileHeaders, profileValues] } };
+          if (range === 'BusinessProfile!A1:L1') return { data: { values: [profileHeaders] } };
+          if (range === 'BusinessProfile!A2:L2') return { data: { values: [profileValues] } };
+          if (range === 'BusinessProfile!A1:L2') return { data: { values: [profileHeaders, profileValues] } };
           throw new Error(`Unexpected sheets read: ${range}`);
         },
         update: async ({ range, requestBody }) => {
           if (range === 'TherapistAliases!A1:E1') aliasRows = requestBody.values;
           else if (range === 'Branches!A1:L1') headers.push(requestBody.values[0]);
           else if (range.startsWith('Branches!A2:L')) branchRows = requestBody.values;
-          else if (range === 'BusinessProfile!A1:K1') profileHeaders = requestBody.values[0];
-          else if (range === 'BusinessProfile!A2:K2') profileValues = requestBody.values[0];
+          else if (range === 'BusinessProfile!A1:L1') profileHeaders = requestBody.values[0];
+          else if (range === 'BusinessProfile!A2:L2') profileValues = requestBody.values[0];
           else throw new Error(`Unexpected sheets update: ${range}`);
         },
         clear: async ({ range }) => { assert.equal(range, 'Branches!A2:L'); },
@@ -431,8 +431,10 @@ test('booking choices persist, skipped history writes nothing, and standalone hi
   const verified = await request('owner-verify', { challengeId: login.data.challengeId, code: ownerOtp });
   assert.equal(verified.code, 200);
   const initialOwnerCookie = cookie;
-  assert.equal(profileHeaders.at(-1), 'minimumBookingNoticeMinutes');
-  assert.equal(profileValues.at(-1), '15', 'Legacy business profiles acquire the 15-minute notice default');
+  assert.equal(profileHeaders.at(-2), 'minimumBookingNoticeMinutes');
+  assert.equal(profileValues.at(-2), '15', 'Legacy business profiles acquire the 15-minute notice default');
+  assert.equal(profileHeaders.at(-1), 'collectPatientHistoryOnBooking');
+  assert.equal(profileValues.at(-1), 'true', 'Existing settings survive profile migration');
   assert.equal((await request('owner-verify', { challengeId: login.data.challengeId, code: ownerOtp })).code, 401, 'OTP cannot be replayed');
 
   const todayAvailability = {
@@ -1118,7 +1120,7 @@ test('booking choices persist, skipped history writes nothing, and standalone hi
   });
   assert.equal(addonEdit.code, 200, JSON.stringify(addonEdit.data));
   assert.equal(addonEditRecord.service_name, 'Massage + Hot Stone Add-on');
-  assert.equal(addonEditRecord.duration_minutes, 75);
+  assert.equal(addonEditRecord.duration_minutes, 60);
   assert.equal(addonEditRecord.total, 135.6, 'Service and Hot Stone prices are recalculated from the catalogue');
   for (const invalid of [{ serviceId: '404' }, { serviceId: '4' }, { time: '09:46 AM' }, { time: '11:15 PM' }, { therapistNames: ['Inactive Therapist'] },
     { therapistNames: ['Off Duty'] }, { serviceId: '3', therapistNames: ['Test Therapist'] }, { serviceId: '2', therapistNames: ['Test Therapist', 'Test Therapist'] },
