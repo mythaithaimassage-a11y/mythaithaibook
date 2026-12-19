@@ -3579,7 +3579,7 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
                   ) : (
                     <>
                       <p><strong className="block text-sm">Gold · ${loyaltyProgram.membershipPlans.gold.monthlyFee} for {loyaltyProgram.membershipPlans.gold.durationMonths} months</strong>
-                        Unlimited sessions · {loyaltyProgram.membershipPlans.gold.discountPercent}% off each while active. Standard Rewards: {loyaltyProgram.pointsPerSession} points per 60 minutes (prorated); every 10 completed 60-minute sessions earns {loyaltyProgram.redemptionPoints.toLocaleString()} points = {loyaltyProgram.redemptionDiscountPercent}% off a paid receipt. Each additional 10 earns another {loyaltyProgram.redemptionDiscountPercent}%.
+                        Unlimited sessions · {loyaltyProgram.membershipPlans.gold.discountPercent}% off each while active · Standard Rewards included.
                       </p>
                       <button type="button" disabled={bookingData.platinumEnrollment} onClick={() => setShowGoldPlanDialog(true)} className="mt-3 min-h-11 rounded-lg bg-amber-600 px-4 py-2 text-xs font-bold text-white hover:bg-amber-700 disabled:opacity-50">{tr("View Gold plan & request")}</button>
                     </>
@@ -3602,8 +3602,8 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
                           <div className="rounded-xl border border-indigo-100 bg-indigo-50/60 p-4">
                             <p className="text-[10px] font-bold uppercase tracking-wider text-indigo-800">Standard Rewards included</p>
                             <div className="mt-2 grid grid-cols-2 gap-3 text-sm">
-                              <p><strong className="block text-indigo-950">{loyaltyProgram.pointsPerSession} points / 60 min</strong><span className="text-xs text-slate-600">Staff-confirmed paid visits · prorated</span></p>
-                              <p><strong className="block text-indigo-950">10 × 60-min sessions = {loyaltyProgram.redemptionPoints.toLocaleString()} points</strong><span className="text-xs text-slate-600">{loyaltyProgram.redemptionDiscountPercent}% off a paid receipt · each extra 10 earns another {loyaltyProgram.redemptionDiscountPercent}%</span></p>
+                              <p><strong className="block text-indigo-950">{loyaltyProgram.pointsPerSession} points / 60 min</strong><span className="text-xs text-slate-600">Paid visits · staff-confirmed · prorated</span></p>
+                              <p><strong className="block text-indigo-950">10 × 60-min sessions = {loyaltyProgram.redemptionPoints.toLocaleString()} points = {loyaltyProgram.redemptionDiscountPercent}% off</strong><span className="text-xs text-slate-600">Paid receipt · +{loyaltyProgram.redemptionDiscountPercent}% per 10 more</span></p>
                             </div>
                           </div>
                           <p className="rounded-xl bg-amber-50 px-3.5 py-3 text-xs leading-5 text-amber-950"><strong>Request only — no payment now.</strong> The clinic will confirm payment and set your active dates. Skip this and your booking stays unchanged.</p>
