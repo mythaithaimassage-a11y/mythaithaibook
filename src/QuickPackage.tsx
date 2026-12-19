@@ -13,16 +13,19 @@ type Props = {
   onRegistered: (pkg: CustomerPackage) => void;
 };
 
-const presets = [
-  { label: 'Package: 60 min x 4 Sessions', duration: 60, price: 360 },
-  { label: 'Package: 90 min x 4 Sessions', duration: 90, price: 540 },
+type CataloguePackage = { name: string; duration: number; price: number; hotStonePrice: number };
+const fallbackPresets: CataloguePackage[] = [
+  { name: 'Package: 60 min x 4 Sessions', duration: 60, price: 360, hotStonePrice: 40 },
+  { name: 'Package: 90 min x 4 Sessions', duration: 90, price: 540, hotStonePrice: 40 },
 ];
 
 export default function QuickPackage({ customerName, email, phone, onClose, onRegistered }: Props) {
   const { translate: tr } = useTranslation();
   const dialog = useRef<HTMLDialogElement>(null);
+  const [presets, setPresets] = useState(fallbackPresets);
   const [preset, setPreset] = useState('0');
-  const [price, setPrice] = useState(String(presets[0].price));
+  const [hotStone, setHotStone] = useState(false);
+  const [price, setPrice] = useState(String(fallbackPresets[0].price));
   const [remaining, setRemaining] = useState('4');
   const [date, setDate] = useState(new Date().toLocaleDateString('en-CA'));
   const [confirmed, setConfirmed] = useState(false);
@@ -35,10 +38,19 @@ export default function QuickPackage({ customerName, email, phone, onClose, onRe
     return () => element?.close();
   }, []);
 
-  const choosePreset = (value: string) => {
-    setPreset(value);
-    setPrice(String(presets[Number(value)].price));
+  useEffect(() => {
+    fetch('/api/booking?view=business-profile').then((response) => response.json()).then((data) => {
+      const list = JSON.parse(data.profile?.packageCatalogue || '[]') as CataloguePackage[];
+      if (list.length) { setPresets(list); setPreset('0'); setHotStone(false); setPrice(String(list[0].price)); }
+    }).catch(() => undefined);
+  }, []);
+
+  const recalc = (value: string, withHotStone: boolean) => {
+    const item = presets[Number(value)];
+    if (item) setPrice(String(Math.round((item.price + (withHotStone ? item.hotStonePrice : 0)) * 100) / 100));
   };
+  const choosePreset = (value: string) => { setPreset(value); recalc(value, hotStone); };
+  const toggleHotStone = (checked: boolean) => { setHotStone(checked); recalc(preset, checked); };
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -50,7 +62,7 @@ export default function QuickPackage({ customerName, email, phone, onClose, onRe
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          email, customerName, customerPhone: phone, packageName: selected.label,
+          email, customerName, customerPhone: phone, packageName: hotStone ? `${selected.name} + Hot Stone` : selected.name,
           purchaseReference: `${date}-${selected.duration}-${Math.random().toString(36).slice(2, 7).toUpperCase()}`,
           purchaseDate: date, durationMinutes: selected.duration, remainingSessions: Number(remaining),
           subtotal: Number(price), taxRate: 0.13, confirmed,
@@ -74,7 +86,8 @@ export default function QuickPackage({ customerName, email, phone, onClose, onRe
         <button type="button" disabled={saving} onClick={onClose} aria-label={tr('Close')} className="rounded-lg p-2 hover:bg-stone-100"><X className="h-5 w-5" /></button>
       </div>
       <form onSubmit={(event) => void submit(event)} className="space-y-4 p-5">
-        <label className="block text-xs font-bold text-stone-700">{tr('Package')}<select value={preset} onChange={(event) => choosePreset(event.target.value)} className={inputClass}>{presets.map((item, index) => <option key={item.label} value={index}>{tr(item.label)}</option>)}</select></label>
+        <label className="block text-xs font-bold text-stone-700">{tr('Package')}<select value={preset} onChange={(event) => choosePreset(event.target.value)} className={inputClass}>{presets.map((item, index) => <option key={item.name} value={index}>{tr(item.name)}</option>)}</select></label>
+        {(presets[Number(preset)]?.hotStonePrice ?? 0) > 0 && <label className="flex items-center gap-2 text-xs font-bold text-stone-700"><input type="checkbox" checked={hotStone} onChange={(event) => toggleHotStone(event.target.checked)} />{tr('Hot Stone add-on')} (+${presets[Number(preset)].hotStonePrice})</label>}
         <div className="grid grid-cols-2 gap-3">
           <label className="text-xs font-bold text-stone-700">{tr('Price before tax ($)')}<input required type="number" min="1" step="0.01" value={price} onChange={(event) => setPrice(event.target.value)} className={inputClass} /></label>
           <label className="text-xs font-bold text-stone-700">{tr('Sessions remaining')}<input required type="number" min="0" max="4" step="1" value={remaining} onChange={(event) => setRemaining(event.target.value)} className={inputClass} /></label>

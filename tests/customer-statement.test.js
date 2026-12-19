@@ -22,3 +22,28 @@ test('statement email escapes customer content', () => {
   statement.customerName = '<b>Ann</b>';
   assert.ok(!statementEmail(statement, { businessName: 'Clinic' }).html.includes('<b>Ann'));
 });
+
+test('package purchases show session 1 of N with full payment and linked visits show balance with nothing due', async () => {
+  const { customerStatement } = await import('../lib/customer-statement.js');
+  const row = (id, service, paid, total, notes = '') => {
+    const cells = Array(25).fill('');
+    Object.assign(cells, { 0: id, 3: 'a@b.c', 5: service, 7: '2026-10-20', 8: '12:00', 10: paid, 11: total, 14: notes, 24: 'Confirmed' });
+    return cells;
+  };
+  const { visits } = customerStatement([
+    row('1', 'Package: 90 min x 4 Sessions', 610.2, 610.2),
+    row('2', 'Thai', 0, 158.2, JSON.stringify({ packageUsage: { remainingSessions: 2, totalSessions: 4, allocatedTotal: 152.55 } })),
+    row('3', 'Thai', 0, 1, '{bad'),
+  ], { email: 'a@b.c' });
+  assert.deepEqual([visits[0].total, visits[0].paid, visits[0].package], [152.55, 610.2, { number: 1, sessions: 4, balance: 3 }]);
+  assert.deepEqual([visits[1].total, visits[1].paid, visits[1].package.balance], [152.55, 0, 2]);
+  assert.equal(visits[2].package, null);
+});
+
+test('a date-limited weekly pattern only schedules therapists inside its range', async () => {
+  const { isTherapistScheduledAtBranch } = await import('../lib/work-schedule.js');
+  const therapist = { schedule: { mon: 1 }, branches: [1], repeat: { mode: 'range', startDate: '2026-10-05', endDate: '2026-10-19' } };
+  assert.equal(isTherapistScheduledAtBranch(therapist, 1, '2026-10-12'), true);
+  assert.equal(isTherapistScheduledAtBranch(therapist, 1, '2026-10-26'), false);
+  assert.equal(isTherapistScheduledAtBranch({ ...therapist, repeat: { mode: 'always' } }, 1, '2026-10-26'), true);
+});

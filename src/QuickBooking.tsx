@@ -261,9 +261,14 @@ export default function QuickBooking(props: Props) {
             </div>
           </div>}
         </div>
-        {lastVisit && <details open={historyOpen} onToggle={(event) => setHistoryOpen(event.currentTarget.open)} className="rounded-lg bg-emerald-50 p-3 text-xs text-emerald-900">
-          <summary className="cursor-pointer">{tr('Returning client')} · {lastVisit.count} {tr('visit(s)')}. {tr('Last visit')}: <strong>{lastVisit.date}</strong> {formatTime(lastVisit.time)} · {tr(lastVisit.serviceName)} · {lastVisit.therapistName || tr('Therapist not assigned')} <span className="font-bold underline">{tr('View full history & receipts')}</span></summary>
-          {historyOpen && selectedCustomer && <div className="mt-3 text-stone-800"><CustomerVisits customerName={selectedCustomer.name} email={selectedCustomer.email.trim().toLowerCase()} phone={selectedCustomer.phone} onPrintReceipt={props.onPrintReceipt} onBookAgain={bookAgain} /></div>}
+        {lastVisit && <details open={historyOpen} onToggle={(event) => setHistoryOpen(event.currentTarget.open)} className="group overflow-hidden rounded-xl border border-emerald-200 bg-emerald-50 text-xs text-emerald-950 shadow-sm">
+          <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 px-3.5 py-3">
+            <span className="rounded-full bg-emerald-700 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-white">{tr('Returning client')}</span>
+            <span className="font-bold">{lastVisit.count} {tr('visit(s)')}</span>
+            <span className="text-emerald-900">{tr('Last visit')}: <strong>{lastVisit.date}</strong> {formatTime(lastVisit.time)} · {tr(lastVisit.serviceName)} · {lastVisit.therapistName || tr('Therapist not assigned')}</span>
+            <span className="ml-auto rounded-lg border border-emerald-700 bg-white px-2.5 py-1 font-bold text-emerald-800 group-open:bg-emerald-700 group-open:text-white">{historyOpen ? tr('Hide history') : tr('View full history & receipts')}</span>
+          </summary>
+          {historyOpen && selectedCustomer && <div className="border-t border-emerald-200 bg-white p-3 text-stone-800"><CustomerVisits customerName={selectedCustomer.name} email={selectedCustomer.email.trim().toLowerCase()} phone={selectedCustomer.phone} onPrintReceipt={props.onPrintReceipt} onBookAgain={bookAgain} /></div>}
         </details>}
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="block text-xs font-bold text-stone-700">{tr('Email')}<input type="email" autoComplete="email" required={!phone.trim()} maxLength={254} value={email} onChange={(event) => {

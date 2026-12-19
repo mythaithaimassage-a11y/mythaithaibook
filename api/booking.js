@@ -95,7 +95,7 @@ const SQUARE_WEBHOOK_NOTIFICATION_URL = process.env.SQUARE_WEBHOOK_NOTIFICATION_
 const SQUARE_API_VERSION = '2024-08-21';
 const GOOGLE_PLACES_API_KEY = process.env.GOOGLE_PLACES_API_KEY || '';
 const GOOGLE_PLACE_ID = process.env.GOOGLE_PLACE_ID || '';
-const BUSINESS_PROFILE_FIELDS = ['businessName', 'legalName', 'tagline', 'email', 'phone', 'website', 'address', 'taxRegistrationNumber', 'photoUrl', 'therapistBufferMinutes', 'minimumBookingNoticeMinutes', 'collectPatientHistoryOnBooking'];
+const BUSINESS_PROFILE_FIELDS = ['businessName', 'legalName', 'tagline', 'email', 'phone', 'website', 'address', 'taxRegistrationNumber', 'photoUrl', 'therapistBufferMinutes', 'minimumBookingNoticeMinutes', 'collectPatientHistoryOnBooking', 'packageCatalogue'];
 const LEGACY_BUSINESS_PROFILE_FIELDS = ['businessName', 'tagline', 'email', 'phone', 'website', 'address'];
 const DEFAULT_BUSINESS_PROFILE = {
   businessName: 'MY THAI THAI',
@@ -110,7 +110,28 @@ const DEFAULT_BUSINESS_PROFILE = {
   therapistBufferMinutes: '15',
   minimumBookingNoticeMinutes: '15',
   collectPatientHistoryOnBooking: 'false',
+  packageCatalogue: JSON.stringify([
+    { name: 'Package: 60 min x 4 Sessions', duration: 60, price: 360, hotStonePrice: 40 },
+    { name: 'Package: 90 min x 4 Sessions', duration: 90, price: 540, hotStonePrice: 40 },
+  ]),
 };
+
+function normalizePackageCatalogue(value) {
+  let list;
+  try { list = typeof value === 'string' ? JSON.parse(value || '[]') : value; } catch { throw new Error('Package catalogue is not valid.'); }
+  if (!Array.isArray(list) || list.length > 20) throw new Error('Package catalogue must list up to 20 packages.');
+  return list.map((item) => {
+    const name = String(item?.name || '').trim();
+    const duration = Number(item?.duration);
+    const price = Number(item?.price);
+    const hotStonePrice = Number(item?.hotStonePrice ?? 0);
+    if (!name || name.length > 120 || !Number.isInteger(duration) || duration < 15 || duration > 240 ||
+        !Number.isFinite(price) || price <= 0 || price > 100000 || !Number.isFinite(hotStonePrice) || hotStonePrice < 0 || hotStonePrice > 10000) {
+      throw new Error('Each package needs a name, a duration of 15-240 minutes, a price above 0 and a Hot Stone price of 0 or more.');
+    }
+    return { name, duration, price: Math.round(price * 100) / 100, hotStonePrice: Math.round(hotStonePrice * 100) / 100 };
+  });
+}
 const BRANCH_FIELDS = ['ID', 'Name', 'Address', 'City', 'Phone', 'Active', 'Updated At', 'Collects Deposit', 'Allow Clinic Payment', 'Allow Deposit Payment', 'Allow Full Payment', 'Business Hours'];
 const DEFAULT_BRANCHES = [
   { id: 1, name: 'Mississauga Central', address: '4310 Sherwoodtowne Blvd', city: 'Mississauga, ON', phone: '+1 437 848 4436', active: true },
@@ -159,6 +180,8 @@ function weekdayKeyForDate(dateStr) {
 function isTherapistScheduledAtBranch(therapist, branchId, dateStr) {
   const targetBranchId = Number(branchId);
   const dayKey = weekdayKeyForDate(dateStr);
+  if (therapist?.repeat?.mode === 'range' && WEEKDAY_KEYS.some((key) => therapist.schedule?.[key]) &&
+      ((therapist.repeat.startDate && dateStr < therapist.repeat.startDate) || (therapist.repeat.endDate && dateStr > therapist.repeat.endDate))) return false;
   const scheduledBranch = dayKey ? therapist?.schedule?.[dayKey] : undefined;
   if (scheduledBranch !== undefined && scheduledBranch !== null && scheduledBranch !== '') {
     return Number(scheduledBranch) === targetBranchId;
@@ -2198,13 +2221,13 @@ async function ensureBusinessProfileSheet(sheets) {
   }
   const header = await sheets.spreadsheets.values.get({
     spreadsheetId,
-    range: 'BusinessProfile!A1:L1',
+    range: 'BusinessProfile!A1:M1',
   });
   const headerRow = header.data.values?.[0] || [];
   if (BUSINESS_PROFILE_FIELDS.some((field, index) => headerRow[index] !== field) || headerRow.length !== BUSINESS_PROFILE_FIELDS.length) {
     const previousValues = await sheets.spreadsheets.values.get({
       spreadsheetId,
-      range: 'BusinessProfile!A2:L2',
+      range: 'BusinessProfile!A2:M2',
     });
     const previousRow = previousValues.data.values?.[0] || [];
     const previousProfile = Object.fromEntries(headerRow.map((field, index) => [field, previousRow[index]]));
@@ -2217,14 +2240,14 @@ async function ensureBusinessProfileSheet(sheets) {
     ));
     await sheets.spreadsheets.values.update({
       spreadsheetId,
-      range: 'BusinessProfile!A1:L1',
+      range: 'BusinessProfile!A1:M1',
       valueInputOption: 'RAW',
       requestBody: { values: [BUSINESS_PROFILE_FIELDS] },
     });
     if (hasKnownProfileHeader || previousRow.some((value) => value !== undefined && value !== '')) {
       await sheets.spreadsheets.values.update({
         spreadsheetId,
-        range: 'BusinessProfile!A2:L2',
+        range: 'BusinessProfile!A2:M2',
         valueInputOption: 'RAW',
         requestBody: { values: [migratedProfile] },
       });
@@ -2237,7 +2260,7 @@ async function getBusinessProfile(sheets) {
     await ensureBusinessProfileSheet(sheets);
     const result = await sheets.spreadsheets.values.get({
       spreadsheetId: process.env.GOOGLE_SPREADSHEET_ID,
-      range: 'BusinessProfile!A1:L2',
+      range: 'BusinessProfile!A1:M2',
     });
     const row = result.data.values?.[1] || [];
     return Object.fromEntries(BUSINESS_PROFILE_FIELDS.map((field, index) => [
@@ -2804,6 +2827,12 @@ function validateTherapists(input) {
       }
       workingHours[key] = { startTime, endTime };
     });
+    const repeatMode = therapist?.repeat?.mode === 'range' ? 'range' : 'always';
+    const repeatStart = repeatMode === 'range' ? String(therapist.repeat.startDate || '') : '';
+    const repeatEnd = repeatMode === 'range' ? String(therapist.repeat.endDate || '') : '';
+    if (repeatMode === 'range' && (!repeatStart || !repeatEnd || !validDate(repeatStart) || !validDate(repeatEnd) || repeatStart > repeatEnd)) {
+      throw new Error(`Choose a valid start and end date for ${name}'s weekly schedule, or set it to repeat every week.`);
+    }
     return {
       id,
       name,
@@ -2814,6 +2843,7 @@ function validateTherapists(input) {
       branches,
       schedule,
       workingHours,
+      repeat: { mode: repeatMode, startDate: repeatStart, endDate: repeatEnd },
       active: therapist?.active !== false,
     };
   });
@@ -2822,8 +2852,12 @@ function validateTherapists(input) {
 function parseTherapistSchedule(value) {
   let storedSchedule = {};
   try { storedSchedule = JSON.parse(value || '{}') || {}; } catch { storedSchedule = {}; }
-  const { workingHours, ...schedule } = storedSchedule;
-  return { schedule, workingHours: workingHours && typeof workingHours === 'object' ? workingHours : {} };
+  const { workingHours, repeat, ...schedule } = storedSchedule;
+  return {
+    schedule,
+    workingHours: workingHours && typeof workingHours === 'object' ? workingHours : {},
+    repeat: repeat?.mode === 'range' ? { mode: 'range', startDate: String(repeat.startDate || ''), endDate: String(repeat.endDate || '') } : { mode: 'always', startDate: '', endDate: '' },
+  };
 }
 
 async function getTherapists(sheets) {
@@ -2838,7 +2872,7 @@ async function getTherapists(sheets) {
     return rows
       .filter((row) => row[0] !== undefined && row[0] !== '')
       .map((row) => {
-        const { schedule, workingHours } = parseTherapistSchedule(row[7]);
+        const { schedule, workingHours, repeat } = parseTherapistSchedule(row[7]);
         return {
           id: Number(row[0]) || row[0],
           name: row[1] || '',
@@ -2849,6 +2883,7 @@ async function getTherapists(sheets) {
           branches: String(row[6] || '').split(',').map((value) => Number(value)).filter((value) => Number.isFinite(value) && value > 0),
           schedule,
           workingHours,
+          repeat,
           active: String(row[8] || 'TRUE').toUpperCase() !== 'FALSE',
         };
       });
@@ -2873,7 +2908,7 @@ async function saveTherapists(sheets, therapists) {
     const rows = validated.map((therapist) => [
       therapist.id, therapist.name, therapist.bio, therapist.rating,
       therapist.thaiCertified ? 'TRUE' : 'FALSE', therapist.rmtCertified ? 'TRUE' : 'FALSE',
-      therapist.branches.join(','), JSON.stringify({ ...therapist.schedule, workingHours: therapist.workingHours }),
+      therapist.branches.join(','), JSON.stringify({ ...therapist.schedule, workingHours: therapist.workingHours, repeat: therapist.repeat }),
       therapist.active ? 'TRUE' : 'FALSE', new Date().toISOString(),
     ]);
     await sheets.spreadsheets.values.clear({
@@ -2899,7 +2934,7 @@ async function readAppointmentConfigFromSheets(sheets) {
   const hasTherapistAliases = (metadata.data.sheets || [])
     .some((sheet) => sheet.properties?.title === 'TherapistAliases');
   const ranges = [
-    'BusinessProfile!A1:L2',
+    'BusinessProfile!A1:M2',
     'Services!A2:K',
     'Therapists!A2:J',
     'StaffWorkSchedule!A:I',
@@ -2939,7 +2974,7 @@ async function readAppointmentConfigFromSheets(sheets) {
     : DEFAULT_SERVICES;
   const therapists = therapistRows.length
     ? therapistRows.filter((row) => row[0] !== undefined && row[0] !== '').map((row) => {
-      const { schedule, workingHours } = parseTherapistSchedule(row[7]);
+      const { schedule, workingHours, repeat } = parseTherapistSchedule(row[7]);
       return {
         id: Number(row[0]) || row[0],
         name: row[1] || '',
@@ -2950,6 +2985,7 @@ async function readAppointmentConfigFromSheets(sheets) {
         branches: String(row[6] || '').split(',').map(Number).filter((value) => Number.isFinite(value) && value > 0),
         schedule,
         workingHours,
+        repeat,
         active: String(row[8] || 'TRUE').toUpperCase() !== 'FALSE',
       };
     })
@@ -4692,7 +4728,7 @@ function validateBusinessProfile(input) {
     throw new Error('Business name is required and must be 100 characters or fewer');
   }
   for (const field of BUSINESS_PROFILE_FIELDS.slice(1)) {
-    if (['therapistBufferMinutes', 'minimumBookingNoticeMinutes', 'collectPatientHistoryOnBooking'].includes(field)) continue;
+    if (['therapistBufferMinutes', 'minimumBookingNoticeMinutes', 'collectPatientHistoryOnBooking', 'packageCatalogue'].includes(field)) continue;
     const maxLength = field === 'photoUrl' ? 2048 : 250;
     if (profile[field].length > maxLength) {
       throw new Error(`${field} must be ${maxLength} characters or fewer`);
@@ -4707,6 +4743,7 @@ function validateBusinessProfile(input) {
     minimumBookingNoticeMinutes: input?.minimumBookingNoticeMinutes ?? DEFAULT_BUSINESS_PROFILE.minimumBookingNoticeMinutes,
   }));
   profile.collectPatientHistoryOnBooking = String(input?.collectPatientHistoryOnBooking) === 'true' ? 'true' : 'false';
+  profile.packageCatalogue = JSON.stringify(normalizePackageCatalogue(input?.packageCatalogue || DEFAULT_BUSINESS_PROFILE.packageCatalogue));
   if (profile.email && !/^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(profile.email)) {
     throw new Error('Enter a valid business email address');
   }
@@ -5845,7 +5882,29 @@ export default async function handler(req, res) {
         return res.status(error.statusCode || 500).json({ message: error.message });
       }
       const businessProfile = await getBusinessProfile(sheets);
-      if (!sending) return res.status(200).json({ statement, businessProfile });
+      if (!sending) {
+        // Loyalty, marketing and review-request status is a convenience summary; the statement must still load without it.
+        const engagement = { loyalty: '', marketing: '', reviewRequestedAt: '' };
+        const key = String(statement.email || '').trim().toLowerCase();
+        if (key) {
+          const [members, contacts, reviews] = await Promise.allSettled([
+            bqLoyaltyValuesGet('LoyaltyMembers!A:K'), getMarketingContactRows(sheets), getReviewRequestRows(sheets),
+          ]);
+          if (members.status === 'fulfilled') {
+            const member = (members.value.data.values || []).slice(1).find((row) => String(row[0] || '').trim().toLowerCase() === key);
+            if (member) engagement.loyalty = String(member[5] || 'Member');
+          }
+          if (contacts.status === 'fulfilled') {
+            const contact = contacts.value.find((row) => String(row[0] || '').trim().toLowerCase() === key);
+            if (contact) engagement.marketing = String(contact[2] || '').toLowerCase() === 'subscribed' ? 'subscribed' : 'unsubscribed';
+          }
+          if (reviews.status === 'fulfilled') {
+            const sent = reviews.value.filter((row) => String(row[0] || '').trim().toLowerCase() === key).map((row) => String(row[3] || '')).sort();
+            engagement.reviewRequestedAt = sent.at(-1) || '';
+          }
+        }
+        return res.status(200).json({ statement, businessProfile, engagement });
+      }
       if (!statement.email) return res.status(400).json({ message: 'The customer needs an email address to receive the summary.' });
       if (!statement.visits.length) return res.status(404).json({ message: 'No visits were found for this customer.' });
       const content = statementEmail(statement, businessProfile);
@@ -10506,7 +10565,7 @@ export default async function handler(req, res) {
         await ensureBusinessProfileSheet(sheets);
         await sheets.spreadsheets.values.update({
           spreadsheetId: process.env.GOOGLE_SPREADSHEET_ID,
-          range: 'BusinessProfile!A2:L2',
+          range: 'BusinessProfile!A2:M2',
           valueInputOption: 'RAW',
           requestBody: { values: [BUSINESS_PROFILE_FIELDS.map((field) => profile[field])] },
         });

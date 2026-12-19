@@ -20,6 +20,7 @@ import WixContacts from './WixContacts';
 import WixBookings from './WixBookings';
 import PackageTracking from './PackageTracking';
 import CustomerVisits from './CustomerVisits';
+import CustomerSnapshot from './CustomerSnapshot';
 import ClearBookingHistory from './ClearBookingHistory';
 import WixCalendarSync from './WixCalendarSync';
 import QuickBooking from './QuickBooking';
@@ -133,6 +134,10 @@ const DEFAULT_BUSINESS_PROFILE = {
   therapistBufferMinutes: '15',
   minimumBookingNoticeMinutes: '15',
   collectPatientHistoryOnBooking: 'false',
+  packageCatalogue: JSON.stringify([
+    { name: 'Package: 60 min x 4 Sessions', duration: 60, price: 360, hotStonePrice: 40 },
+    { name: 'Package: 90 min x 4 Sessions', duration: 90, price: 540, hotStonePrice: 40 },
+  ]),
 };
 
 function useBusinessBranding() {
@@ -5381,6 +5386,12 @@ function AdminPortal({
     )));
   };
 
+  const updateTherapistRepeat = (id, patch) => {
+    setTherapistForm((prev) => prev.map((therapist) => (
+      therapist.id === id ? { ...therapist, repeat: { mode: 'always', startDate: '', endDate: '', ...therapist.repeat, ...patch } } : therapist
+    )));
+  };
+
   const addTherapistRow = () => {
     setTherapistForm((prev) => [
       { id: -Date.now(), name: '', bio: '', rating: 4.9, thaiCertified: true, rmtCertified: false, branches: [], schedule: {}, workingHours: {}, active: true },
@@ -5410,7 +5421,7 @@ function AdminPortal({
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || `Server returned status ${response.status}`);
       onTherapistsChange(data.therapists);
-      setTherapistSaveMessage('Therapist roster, branch rotation, and default working hours saved. This syncs to the booking portal and therapist portal immediately.');
+      setTherapistSaveMessage('Staff and weekly schedule saved. This syncs to the booking portal and therapist portal immediately.');
     } catch (error) {
       setTherapistSaveError(error.message || 'Unable to save therapists');
     } finally {
@@ -8181,6 +8192,60 @@ function AdminPortal({
       {activeTab === 'work-schedule' && dashboardUser.role === 'owner' && (
         <div className="space-y-4">
           <div className="bg-white rounded-2xl p-6 border border-stone-200 shadow-sm space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-bold text-stone-900">{tr("Weekly staff schedule")}</h2>
+                <p className="mt-1 text-xs text-stone-500">{tr("One place for each staff member's weekly branch and hours. Use the date schedule above to change a single day, and Time off below for days off.")}</p>
+              </div>
+              <button type="button" onClick={saveTherapistForm} disabled={isSavingTherapists} className="rounded-xl bg-emerald-800 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-900 disabled:opacity-50">{isSavingTherapists ? tr("Saving…") : tr("Save weekly schedule")}</button>
+            </div>
+            {therapistSaveError && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{therapistSaveError}</p>}
+            {therapistSaveMessage && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">{tr(therapistSaveMessage)}</p>}
+            <div className="space-y-4">
+              {therapistForm.filter((th) => th.active !== false && th.name).map((th) => {
+                const repeat = th.repeat || { mode: 'always', startDate: '', endDate: '' };
+                return (
+                  <div key={th.id} className="rounded-xl border border-stone-200 bg-stone-50/60 p-4 space-y-3">
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                      <h3 className="text-sm font-extrabold text-stone-900">{th.name}</h3>
+                      <div className="inline-flex overflow-hidden rounded-lg border border-emerald-700 text-xs font-bold" role="group" aria-label={tr("Repeat")}>
+                        <button type="button" aria-pressed={repeat.mode !== 'range'} onClick={() => updateTherapistRepeat(th.id, { mode: 'always' })} className={`px-3 py-1.5 ${repeat.mode !== 'range' ? 'bg-emerald-800 text-white' : 'bg-white text-emerald-900'}`}>{tr("Repeat every week")}</button>
+                        <button type="button" aria-pressed={repeat.mode === 'range'} onClick={() => updateTherapistRepeat(th.id, { mode: 'range' })} className={`px-3 py-1.5 ${repeat.mode === 'range' ? 'bg-emerald-800 text-white' : 'bg-white text-emerald-900'}`}>{tr("Only between dates")}</button>
+                      </div>
+                      {repeat.mode === 'range' && (
+                        <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-stone-600">
+                          <label>{tr("Start date")} <input type="date" value={repeat.startDate || ''} onChange={(e) => updateTherapistRepeat(th.id, { startDate: e.target.value })} className="ml-1 rounded-lg border border-stone-300 p-1.5 text-[11px]" /></label>
+                          <label>{tr("End date")} <input type="date" value={repeat.endDate || ''} min={repeat.startDate || undefined} onChange={(e) => updateTherapistRepeat(th.id, { endDate: e.target.value })} className="ml-1 rounded-lg border border-stone-300 p-1.5 text-[11px]" /></label>
+                        </div>
+                      )}
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 md:grid-cols-7">
+                      {WEEKDAYS.map((day) => {
+                        const hours = th.workingHours?.[day.key] || {};
+                        const working = Boolean(th.schedule?.[day.key]);
+                        return (
+                          <div key={day.key} className={`rounded-lg border p-2 ${working ? 'border-emerald-300 bg-white' : 'border-stone-200 bg-stone-100'}`}>
+                            <span className="block text-[10px] font-bold uppercase text-stone-500">{tr(day.label)}</span>
+                            <select aria-label={`${th.name} ${day.label} ${tr("Branch")}`} value={th.schedule?.[day.key] ?? ''} onChange={(e) => updateTherapistScheduleDay(th.id, day.key, e.target.value)} className="mt-1 w-full rounded-lg border border-stone-300 bg-white p-1.5 text-[11px]">
+                              <option value="">{tr("Off")}</option>
+                              {branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
+                            </select>
+                            {working && (
+                              <div className="mt-1 space-y-1">
+                                <input type="time" aria-label={tr('{value0} start time', { value0: `${th.name} ${day.label}` })} value={hours.startTime === undefined ? DEFAULT_THERAPIST_START : hours.startTime} onChange={(e) => updateTherapistWorkingHoursDay(th.id, day.key, 'startTime', e.target.value)} className="w-full rounded-lg border border-stone-300 p-1 text-[11px]" />
+                                <input type="time" aria-label={tr('{value0} end time', { value0: `${th.name} ${day.label}` })} value={hours.endTime === undefined ? DEFAULT_THERAPIST_END : hours.endTime} onChange={(e) => updateTherapistWorkingHoursDay(th.id, day.key, 'endTime', e.target.value)} className="w-full rounded-lg border border-stone-300 p-1 text-[11px]" />
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+          <div className="bg-white rounded-2xl p-6 border border-stone-200 shadow-sm space-y-4">
             <div>
               <h2 className="text-lg font-bold text-stone-900">{tr("Time off & closures")}</h2>
               <MobileHelp><p className="text-xs text-stone-500">{tr("Block off business-wide closures or a single therapist's breaks/time off. Blocks automatically stop new bookings and show up on the Booking Calendar and in the therapist portal.")}</p></MobileHelp>
@@ -8249,7 +8314,7 @@ function AdminPortal({
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
             <div>
               <h2 className="text-lg font-bold text-stone-900">{t.staff}</h2>
-              <MobileHelp><p className="text-xs text-stone-500">{tr("Manage registered therapists, credentials, and which branch each therapist works at on each day of the week — supports rotation between branches. Changes sync to the booking portal and the therapist portal.")}</p></MobileHelp>
+              <MobileHelp><p className="text-xs text-stone-500">{tr("Manage registered therapists and their credentials. Weekly branches and hours are set under Schedule & time off. Changes sync to the booking portal and the therapist portal.")}</p></MobileHelp>
             </div>
             <button
               onClick={addTherapistRow}
@@ -8348,59 +8413,6 @@ function AdminPortal({
                   </label>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-bold text-stone-700 mb-1.5">{tr("Branch rotation — pick which branch this therapist works at on each day (leave \"Off\" if they don't work that day)")}</label>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-2">
-                    {WEEKDAYS.map((day) => (
-                      <div key={day.key}>
-                        <label className="block text-[10px] font-bold text-stone-500 mb-0.5 uppercase">{tr(day.label)}</label>
-                        <select
-                          value={th.schedule?.[day.key] ?? ''}
-                          onChange={(e) => updateTherapistScheduleDay(th.id, day.key, e.target.value)}
-                          className="w-full p-1.5 text-[11px] rounded-lg border border-stone-300 focus:ring-2 focus:ring-emerald-600 focus:outline-none"
-                        >
-                          <option value="">{tr("Off")}</option>
-                          {branches.map((branch) => (
-                            <option key={branch.id} value={branch.id}>{branch.name}</option>
-                          ))}
-                        </select>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-stone-700 mb-1.5">{tr("Default working hours per day (used unless a date is customized in Work schedule)")}</label>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-2">
-                    {WEEKDAYS.map((day) => {
-                      const hours = th.workingHours?.[day.key] || {};
-                      return <div key={day.key}>
-                        <span className="block text-[10px] font-bold text-stone-500 mb-0.5 uppercase">{tr(day.label)}</span>
-                        <label className="block text-[9px] font-medium text-stone-500">
-                          {tr('Starts')}
-                          <input
-                            type="time"
-                            aria-label={tr('{value0} start time', { value0: `${th.name || tr('Therapist')} ${day.label}` })}
-                            value={hours.startTime === undefined ? DEFAULT_THERAPIST_START : hours.startTime}
-                            onChange={(e) => updateTherapistWorkingHoursDay(th.id, day.key, 'startTime', e.target.value)}
-                            className="mt-0.5 w-full p-1.5 text-[11px] rounded-lg border border-stone-300 focus:ring-2 focus:ring-emerald-600 focus:outline-none"
-                          />
-                        </label>
-                        <label className="mt-1 block text-[9px] font-medium text-stone-500">
-                          {tr('Ends')}
-                          <input
-                            type="time"
-                            aria-label={tr('{value0} end time', { value0: `${th.name || tr('Therapist')} ${day.label}` })}
-                            value={hours.endTime === undefined ? DEFAULT_THERAPIST_END : hours.endTime}
-                            onChange={(e) => updateTherapistWorkingHoursDay(th.id, day.key, 'endTime', e.target.value)}
-                            className="mt-0.5 w-full p-1.5 text-[11px] rounded-lg border border-stone-300 focus:ring-2 focus:ring-emerald-600 focus:outline-none"
-                          />
-                        </label>
-                      </div>;
-                    })}
-                  </div>
-                </div>
-
                 <div className="flex justify-end pt-1 border-t border-stone-200">
                   <button
                     type="button"
@@ -8424,7 +8436,7 @@ function AdminPortal({
               disabled={isSavingTherapists}
               className="px-5 py-2.5 bg-emerald-800 text-white font-semibold rounded-xl hover:bg-emerald-900 disabled:opacity-50 transition text-sm"
             >
-              {isSavingTherapists ? tr("Saving…") : tr("Save therapists & rotation")}
+              {isSavingTherapists ? tr("Saving…") : tr("Save staff")}
             </button>
           </div>
         </div>
@@ -9302,6 +9314,32 @@ function AdminPortal({
                   }} />
                   <span><strong>{tr("Collect patient health history during online booking")}</strong><span className="mt-1 block text-xs leading-5 text-slate-500">{tr("When off, the health history form is hidden from the customer booking page. Staff can still collect it from Patient History.")}</span></span>
                 </label>
+                {(() => {
+                  type Pkg = { name: string; duration: number; price: number; hotStonePrice: number };
+                  let packages: Pkg[] = [];
+                  try { packages = JSON.parse(businessProfile.packageCatalogue || '[]'); } catch { packages = []; }
+                  const save = (next: Pkg[]) => { setBusinessProfile((profile) => ({ ...profile, packageCatalogue: JSON.stringify(next) })); setBusinessProfileMessage(''); };
+                  const edit = (index: number, patch: Partial<Pkg>) => save(packages.map((item, i) => (i === index ? { ...item, ...patch } : item)));
+                  const cell = 'w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-sm';
+                  return (
+                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+                      <strong className="text-sm text-slate-800">{tr("Packages & prices")}</strong>
+                      <p className="mt-1 text-xs leading-5 text-slate-500">{tr("Packages offered when adding a package for a customer. Each package covers 4 sessions; the Hot Stone add-on price is added once per package.")}</p>
+                      <div className="mt-3 space-y-2">
+                        {packages.map((item, index) => (
+                          <div key={index} className="grid grid-cols-2 gap-2 sm:grid-cols-[2fr_1fr_1fr_1fr_auto] sm:items-end">
+                            <label className="col-span-2 text-xs font-semibold text-slate-600 sm:col-span-1">{tr("Package name")}<input className={cell} value={item.name} onChange={(event) => edit(index, { name: event.target.value })} /></label>
+                            <label className="text-xs font-semibold text-slate-600">{tr("Minutes")}<input type="number" min="15" step="15" className={cell} value={item.duration} onChange={(event) => edit(index, { duration: Number(event.target.value) })} /></label>
+                            <label className="text-xs font-semibold text-slate-600">{tr("Price ($)")}<input type="number" min="1" step="0.01" className={cell} value={item.price} onChange={(event) => edit(index, { price: Number(event.target.value) })} /></label>
+                            <label className="text-xs font-semibold text-slate-600">{tr("Hot Stone add-on ($)")}<input type="number" min="0" step="0.01" className={cell} value={item.hotStonePrice} onChange={(event) => edit(index, { hotStonePrice: Number(event.target.value) })} /></label>
+                            <button type="button" onClick={() => save(packages.filter((_, i) => i !== index))} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold text-red-700">{tr("Remove")}</button>
+                          </div>
+                        ))}
+                      </div>
+                      <button type="button" onClick={() => save([...packages, { name: 'Package: 60 min x 4 Sessions', duration: 60, price: 360, hotStonePrice: 40 }])} className="mt-3 rounded-lg border border-emerald-800 px-3 py-2 text-xs font-bold text-emerald-900">{tr("Add package")}</button>
+                    </div>
+                  );
+                })()}
                 <div className="flex flex-col-reverse gap-3 border-t border-slate-100 pt-5 sm:flex-row sm:items-center sm:justify-between">
                   <p className="inline-flex items-start gap-1.5 text-xs leading-5 text-slate-500"><Database className="mt-0.5 h-3.5 w-3.5 shrink-0" />{tr("Profile details are stored in your connected database and available when you sign in on another device.")}</p>
                   <button type="submit" disabled={isSavingBusinessProfile || !hasLoadedBusinessProfile} className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-950 px-5 py-3 text-sm font-bold text-white shadow-md shadow-emerald-950/10 transition hover:bg-emerald-800 disabled:cursor-wait disabled:opacity-60">
@@ -9599,8 +9637,10 @@ function AdminPortal({
                 const needsDetails = booking?.autoLinked && !booking.receiptNumber && (!booking.email || (!(Number(booking.total) > 0) && !(Number(booking.manualBookingDiscount) > 0)));
                 return booking ? (
                   <>
+                    {(booking.email || booking.phone) && booking.customerType === 'returning' && (
+                      <CustomerSnapshot customerName={booking.customerName || ''} email={(booking.email || '').trim().toLowerCase()} phone={booking.phone || ''} onPrintReceipt={printIssuedReceipt} onBookAgain={() => bookAgain(booking)} />
+                    )}
                     <div className="flex flex-wrap gap-2">
-                      <button type="button" disabled={!booking.email} onClick={() => setCommunicationBookingId(booking.id)} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-bold text-sky-900 disabled:opacity-50"><Mail aria-hidden="true" className="h-4 w-4" />{tr('Email history & open status')}</button>
                       <button type="button" disabled={Boolean(cancellingBookingId)} onClick={() => openBookingEditor(booking)} className="rounded-lg border border-emerald-300 px-3 py-2 text-xs font-bold text-emerald-900 disabled:opacity-50">{tr("Edit booking")}</button>
                       <button type="button" onClick={() => bookAgain(booking)} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-emerald-800 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-900"><RotateCcw aria-hidden="true" className="h-4 w-4" />{tr("Book again")}</button>
                       {['owner', 'branch_manager', 'branch_receptionist'].includes(dashboardUser.role) && !['Cancelled', 'Completed', 'No Show'].includes(booking.status) && (

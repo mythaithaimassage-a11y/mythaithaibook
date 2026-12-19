@@ -848,7 +848,7 @@ test('Thai is shared by dashboard navigation, booking list and child workflows w
 });
 
 for (const [tab, expected] of [
-  ['calendar', 'มุมมองปฏิทิน'], ['services', 'บันทึกบริการ'], ['staff', 'บันทึกผู้ให้บริการและตารางหมุนเวียน'],
+  ['calendar', 'มุมมองปฏิทิน'], ['services', 'บันทึกบริการ'], ['staff', 'บันทึกผู้ให้บริการ'],
   ['branches', 'บันทึกสาขา'], ['work-schedule', 'เพิ่มช่วงเวลาปิดรับจอง'], ['reports', 'รายงานรายวัน'],
   ['loyalty', 'สิทธิพิเศษ MY THAI THAI'], ['marketing', 'ผู้ช่วยเลือกกลุ่มผู้รับ'],
   ['business-profile', 'บันทึกข้อมูลธุรกิจ'], ['therapist-approvals', 'อนุมัติบัญชีผู้ให้บริการ'],
