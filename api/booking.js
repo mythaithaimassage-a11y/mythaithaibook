@@ -3223,6 +3223,10 @@ function validateLoyaltySettings(input) {
     Number(input?.pointsPerDollar) === 1 &&
     Number(input?.redemptionPoints) === 100 &&
     Number(input?.redemptionValue) === 5
+  ) || (
+    Number(input?.pointsPerSession) === 100 &&
+    Number(input?.redemptionPoints) === 100 &&
+    Number(input?.redemptionDiscountPercent) === 5
   );
   const hasLegacyGoldFee = Number(goldInput.monthlyFee) === 39 && goldInput.durationMonths == null;
   const settings = {
@@ -3529,6 +3533,12 @@ async function getMemberBenefit(sheets, email, settings) {
 
 function isRewardEligibleSession(serviceName) {
   return !/(package|bundle|gift\s*card|top[\s-]?up)/i.test(String(serviceName || ''));
+}
+
+function pointsForSessionDuration(pointsPerHour, durationMinutes) {
+  const minutes = Number(durationMinutes);
+  if (!Number.isFinite(minutes) || minutes <= 0) return 0;
+  return Math.round(pointsPerHour * minutes / 60);
 }
 
 async function ensureMarketingContactsSheet(sheets) {
@@ -4537,7 +4547,7 @@ async function sendMembershipEmail(gmail, member, settings, businessProfile, eve
     : event === 'payment'
     ? `Your ${title} payment has been recorded from ${member.paidFrom || 'the selected start date'} through ${member.paidThrough}. You are eligible for ${discountPercent}% off eligible services while your membership is active.`
     : type === 'regular'
-      ? `You are enrolled in the points rewards program. Earn ${settings.pointsPerSession} points for each completed, fully paid session. Redeem ${settings.redemptionPoints} points for ${settings.redemptionDiscountPercent}% off a paid booking.`
+      ? `You are enrolled in the points rewards program. Earn ${settings.pointsPerSession} points per completed, fully paid 60-minute session, prorated by session length. Redeem ${settings.redemptionPoints} points for ${settings.redemptionDiscountPercent}% off a paid booking.`
       : type === 'platinum'
         ? `Your Platinum company membership has been recorded for ${member.organization || 'your company'}${member.companyId ? ` (company ID ${member.companyId})` : ''}. Each confirmed $${settings.membershipPlans.platinum.topUpPrice} top-up adds ${settings.membershipPlans.platinum.includedHours} prepaid hours. Active benefits include ${settings.membershipPlans.platinum.discountPercent}% off services and $${settings.membershipPlans.platinum.hotStoneDiscount} off each Hot Stone add-on. The owner must confirm each top-up payment before hours are added.`
         : type === 'gold'
@@ -7138,7 +7148,7 @@ export default async function handler(req, res) {
         const paidAmount = Number(row[10]) || 0;
         const points = paidAmount > 0 && (Number(row[11]) || 0) > 0 && paidAmount + 0.005 >= Number(row[11]) &&
           isRewardEligibleSession(row[5])
-          ? settings.pointsPerSession
+          ? pointsForSessionDuration(settings.pointsPerSession, durationMinutes)
           : 0;
         return {
           id: bookingId,
@@ -7654,7 +7664,7 @@ export default async function handler(req, res) {
         return res.status(409).json({ message: 'Record full payment before awarding points for this visit.' });
       }
       const points = fullyPaid && isRewardEligibleSession(booking[5])
-        ? settings.pointsPerSession
+        ? pointsForSessionDuration(settings.pointsPerSession, durationMinutes)
         : 0;
       const createdAt = new Date().toISOString();
       const ledgerEntries = [];
