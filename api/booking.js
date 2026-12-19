@@ -196,12 +196,11 @@ function isTherapistScheduledAtBranch(therapist, branchId, dateStr) {
 
 const DEFAULT_LOYALTY_SETTINGS = {
   enabled: true,
-  pointsPerDollar: 10,
-  firstSessionMultiplier: 5,
-  redemptionPoints: 10000,
-  redemptionValue: 10,
+  pointsPerSession: 100,
+  redemptionPoints: 1000,
+  redemptionDiscountPercent: 5,
   membershipPlans: {
-    gold: { monthlyFee: 39, discountPercent: 10, pointsMultiplier: 1.5, freeHotStonePerMonth: 1 },
+    gold: { monthlyFee: 100, durationMonths: 2, discountPercent: 10, freeHotStonePerMonth: 1 },
     platinum: { topUpPrice: 1500, includedHours: 50, discountPercent: 30, hotStoneDiscount: 10, hotStoneSurcharge: 5 },
     silver: { monthlyFee: 250, discountPercent: 5, maxEmployees: 50 },
   },
@@ -213,7 +212,7 @@ const DEFAULT_LOYALTY_SETTINGS = {
 };
 const LOYALTY_SHEETS = {
   LoyaltySettings: ['Settings JSON', 'Updated At'],
-  LoyaltyMembers: ['Email', 'Name', 'Phone', 'Enrolled At', 'Updated At', 'Membership Type', 'Organization', 'Paid Through', 'Company ID', 'Company Contact Email', 'Is Primary Contact'],
+  LoyaltyMembers: ['Email', 'Name', 'Phone', 'Enrolled At', 'Updated At', 'Membership Type', 'Organization', 'Paid Through', 'Company ID', 'Company Contact Email', 'Is Primary Contact', 'Paid From'],
   LoyaltyLedger: ['Transaction ID', 'Email', 'Booking ID', 'Type', 'Points', 'Reward Value', 'Description', 'Created At', 'Hours', 'Receipt No.'],
   LoyaltyCompanies: ['Organization', 'Company ID', 'Contact Email', 'Access Token', 'Created At', 'Updated At', 'Join Token'],
 };
@@ -1261,7 +1260,7 @@ const LOYALTY_TABLE_COLUMNS = {
   LoyaltySettings: ['settings_json', 'updated_at'],
   LoyaltyMembers: [
     'email', 'name', 'phone', 'enrolled_at', 'updated_at', 'membership_type',
-    'organization', 'paid_through', 'company_id', 'company_contact_email', 'is_primary_contact',
+    'organization', 'paid_through', 'company_id', 'company_contact_email', 'is_primary_contact', 'paid_from',
   ],
   LoyaltyLedger: [
     'transaction_id', 'email', 'booking_id', 'type', 'points', 'reward_value',
@@ -1278,7 +1277,7 @@ function loyaltyTableRef(title) {
   return `\`${BIGQUERY_PROJECT_ID}.${BIGQUERY_DATASET_ID}.${tableName}\``;
 }
 
-// Translates an A1 range such as "LoyaltyMembers!A:J", "LoyaltySettings!A1:B2",
+// Translates an A1 range such as "LoyaltyMembers!A:L", "LoyaltySettings!A1:B2",
 // "LoyaltyMembers!B7:J7" or "LoyaltyMembers!K4" into table/row/column bounds.
 function parseLoyaltyRange(range) {
   const match = /^([A-Za-z]+)!([A-Z]+)(\d+)?(?::([A-Z]+)(\d+)?)?$/.exec(String(range || '').trim());
@@ -3215,20 +3214,27 @@ function validateLoyaltySettings(input) {
   const goldInput = membershipPlansInput.gold || DEFAULT_LOYALTY_SETTINGS.membershipPlans.gold;
   const platinumInput = membershipPlansInput.platinum || DEFAULT_LOYALTY_SETTINGS.membershipPlans.platinum;
   const silverInput = membershipPlansInput.silver || DEFAULT_LOYALTY_SETTINGS.membershipPlans.silver;
-  const hasLegacyDefaults = Number(input?.pointsPerDollar) === 1 &&
+  const hasLegacyDefaults = (
+    Number(input?.pointsPerDollar) === 10 &&
+    Number(input?.firstSessionMultiplier) === 5 &&
+    Number(input?.redemptionPoints) === 10000 &&
+    Number(input?.redemptionValue) === 10
+  ) || (
+    Number(input?.pointsPerDollar) === 1 &&
     Number(input?.redemptionPoints) === 100 &&
-    Number(input?.redemptionValue) === 5;
+    Number(input?.redemptionValue) === 5
+  );
+  const hasLegacyGoldFee = Number(goldInput.monthlyFee) === 39 && goldInput.durationMonths == null;
   const settings = {
     enabled: input?.enabled !== false,
-    pointsPerDollar: hasLegacyDefaults ? DEFAULT_LOYALTY_SETTINGS.pointsPerDollar : Number(input?.pointsPerDollar),
-    firstSessionMultiplier: Number(input?.firstSessionMultiplier ?? DEFAULT_LOYALTY_SETTINGS.firstSessionMultiplier),
+    pointsPerSession: Number(input?.pointsPerSession ?? DEFAULT_LOYALTY_SETTINGS.pointsPerSession),
     redemptionPoints: hasLegacyDefaults ? DEFAULT_LOYALTY_SETTINGS.redemptionPoints : Number(input?.redemptionPoints),
-    redemptionValue: hasLegacyDefaults ? DEFAULT_LOYALTY_SETTINGS.redemptionValue : Number(input?.redemptionValue),
+    redemptionDiscountPercent: Number(input?.redemptionDiscountPercent ?? DEFAULT_LOYALTY_SETTINGS.redemptionDiscountPercent),
     membershipPlans: {
       gold: {
-        monthlyFee: Number(goldInput.monthlyFee),
+        monthlyFee: hasLegacyGoldFee ? DEFAULT_LOYALTY_SETTINGS.membershipPlans.gold.monthlyFee : Number(goldInput.monthlyFee),
+        durationMonths: Number(goldInput.durationMonths ?? DEFAULT_LOYALTY_SETTINGS.membershipPlans.gold.durationMonths),
         discountPercent: Number(goldInput.discountPercent),
-        pointsMultiplier: Number(goldInput.pointsMultiplier ?? DEFAULT_LOYALTY_SETTINGS.membershipPlans.gold.pointsMultiplier),
         freeHotStonePerMonth: Number(goldInput.freeHotStonePerMonth ?? DEFAULT_LOYALTY_SETTINGS.membershipPlans.gold.freeHotStonePerMonth),
       },
       platinum: {
@@ -3252,13 +3258,12 @@ function validateLoyaltySettings(input) {
     })) : [],
   };
   if (
-    !Number.isFinite(settings.pointsPerDollar) || settings.pointsPerDollar <= 0 || settings.pointsPerDollar > 100 ||
-    !Number.isFinite(settings.firstSessionMultiplier) || settings.firstSessionMultiplier < 1 || settings.firstSessionMultiplier > 100 ||
+    !Number.isInteger(settings.pointsPerSession) || settings.pointsPerSession < 1 || settings.pointsPerSession > 10000 ||
     !Number.isInteger(settings.redemptionPoints) || settings.redemptionPoints < 1 || settings.redemptionPoints > 1000000 ||
-    !Number.isFinite(settings.redemptionValue) || settings.redemptionValue <= 0 || settings.redemptionValue > 10000 ||
+    !Number.isFinite(settings.redemptionDiscountPercent) || settings.redemptionDiscountPercent <= 0 || settings.redemptionDiscountPercent > 100 ||
     !Number.isFinite(settings.membershipPlans.gold.monthlyFee) || settings.membershipPlans.gold.monthlyFee < 0 || settings.membershipPlans.gold.monthlyFee > 100000 ||
+    !Number.isInteger(settings.membershipPlans.gold.durationMonths) || settings.membershipPlans.gold.durationMonths < 1 || settings.membershipPlans.gold.durationMonths > 36 ||
     !Number.isFinite(settings.membershipPlans.gold.discountPercent) || settings.membershipPlans.gold.discountPercent < 0 || settings.membershipPlans.gold.discountPercent > 100 ||
-    !Number.isFinite(settings.membershipPlans.gold.pointsMultiplier) || settings.membershipPlans.gold.pointsMultiplier < 0 || settings.membershipPlans.gold.pointsMultiplier > 100 ||
     !Number.isInteger(settings.membershipPlans.gold.freeHotStonePerMonth) || settings.membershipPlans.gold.freeHotStonePerMonth < 0 || settings.membershipPlans.gold.freeHotStonePerMonth > 100 ||
     !Number.isFinite(settings.membershipPlans.platinum.topUpPrice) || settings.membershipPlans.platinum.topUpPrice < 0 || settings.membershipPlans.platinum.topUpPrice > 100000 ||
     !Number.isFinite(settings.membershipPlans.platinum.includedHours) || settings.membershipPlans.platinum.includedHours <= 0 || settings.membershipPlans.platinum.includedHours > 10000 ||
@@ -3345,13 +3350,14 @@ async function enrollLoyaltyMember(sheets, payload) {
     throw new Error('A valid email is required to enroll in the loyalty program.');
   }
   const platinumEnrollment = payload.platinumEnrollment === true;
+  const goldEnrollmentRequested = payload.goldEnrollmentRequested === true;
   const organization = String(payload.companyName || '').trim().slice(0, 120);
   const companyId = String(payload.companyId || '').trim().slice(0, 120);
   let companyContactEmail = '';
   if (platinumEnrollment && !organization) {
     throw new Error('Enter the company name to request Platinum enrollment.');
   }
-  const result = await bqLoyaltyValuesGet('LoyaltyMembers!A:J');
+  const result = await bqLoyaltyValuesGet('LoyaltyMembers!A:L');
   const rows = result.data.values || [];
   if (platinumEnrollment && !companyContactEmail) {
     companyContactEmail = normalizeLoyaltyEmail(rows.slice(1).find((row) =>
@@ -3376,16 +3382,22 @@ async function enrollLoyaltyMember(sheets, payload) {
         existingOrganization.toLowerCase() !== organization.toLowerCase()) {
       throw new Error('This email is already linked to a different company. Contact the clinic to update it.');
     }
-    await bqLoyaltyValuesUpdate(`LoyaltyMembers!B${rowNumber}:J${rowNumber}`, [[
+    if (goldEnrollmentRequested && !['regular', 'gold'].includes(existingType)) {
+      throw new Error(`This email is already enrolled in the ${existingType} plan. Contact the clinic to change memberships.`);
+    }
+    const membershipType = platinumEnrollment ? 'platinum' : goldEnrollmentRequested ? 'gold' : existingType;
+    await bqLoyaltyValuesUpdate(`LoyaltyMembers!B${rowNumber}:L${rowNumber}`, [[
         memberName || row[1] || '',
         phone || row[2] || '',
         row[3] || now,
         now,
-        platinumEnrollment ? 'platinum' : existingType,
+        membershipType,
         platinumEnrollment ? organization : row[6] || '',
         row[7] || '',
         platinumEnrollment ? companyId || row[8] || '' : row[8] || '',
         platinumEnrollment ? companyContactEmail || row[9] || '' : row[9] || '',
+        row[10] || '',
+        row[11] || '',
       ]]);
     const resultOrganization = platinumEnrollment ? organization : row[6] || '';
     const ledgerRows = platinumEnrollment
@@ -3393,15 +3405,16 @@ async function enrollLoyaltyMember(sheets, payload) {
       : [];
     return {
       created: false,
-      membershipType: platinumEnrollment ? 'platinum' : existingType,
+      membershipType,
       companyContactEmail: platinumEnrollment ? companyContactEmail || row[9] || '' : '',
       hoursBalance: platinumEnrollment ? loyaltyPlatinumHoursBalance(rows.slice(1), ledgerRows, resultOrganization, email) : 0,
     };
   }
-  await bqLoyaltyValuesAppend('LoyaltyMembers!A:J', [[email, memberName, phone, now, now, platinumEnrollment ? 'platinum' : 'regular', platinumEnrollment ? organization : '', '', platinumEnrollment ? companyId : '', platinumEnrollment ? companyContactEmail : '']]);
+  const membershipType = platinumEnrollment ? 'platinum' : goldEnrollmentRequested ? 'gold' : 'regular';
+  await bqLoyaltyValuesAppend('LoyaltyMembers!A:L', [[email, memberName, phone, now, now, membershipType, platinumEnrollment ? organization : '', '', platinumEnrollment ? companyId : '', platinumEnrollment ? companyContactEmail : '', '', '']]);
   return {
     created: true,
-    membershipType: platinumEnrollment ? 'platinum' : 'regular',
+    membershipType,
     companyContactEmail: platinumEnrollment ? companyContactEmail : '',
     hoursBalance: 0,
   };
@@ -3415,7 +3428,11 @@ function isValidMembershipDate(value) {
 
 function isMembershipActive(member, today = new Date().toISOString().slice(0, 10)) {
   const type = String(member?.[5] || 'regular').toLowerCase();
-  return ['gold', 'silver'].includes(type) && isValidMembershipDate(String(member?.[7] || '')) && member[7] >= today;
+  const paidFrom = String(member?.[11] || '');
+  return ['gold', 'silver'].includes(type) &&
+    isValidMembershipDate(String(member?.[7] || '')) &&
+    member[7] >= today &&
+    (!paidFrom || (isValidMembershipDate(paidFrom) && paidFrom <= today));
 }
 
 function loyaltyHoursBalance(transactions, email) {
@@ -3481,7 +3498,7 @@ async function getMemberBenefit(sheets, email, settings) {
   const normalizedEmail = normalizeLoyaltyEmail(email);
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) return null;
   const [membersResult, ledgerResult] = await Promise.all([
-    bqLoyaltyValuesGet('LoyaltyMembers!A:J'),
+    bqLoyaltyValuesGet('LoyaltyMembers!A:L'),
     bqLoyaltyValuesGet('LoyaltyLedger!A:J'),
   ]);
   const member = (membersResult.data.values || []).slice(1)
@@ -3499,8 +3516,8 @@ async function getMemberBenefit(sheets, email, settings) {
   return {
     type,
     discountPercent: plan.discountPercent,
+    paidFrom: member[11] || '',
     paidThrough: member[7],
-    pointsMultiplier: type === 'gold' ? plan.pointsMultiplier : 1,
     freeHotStonePerMonth: type === 'gold' ? plan.freeHotStonePerMonth : 0,
     freeHotStoneAvailable: type === 'gold' &&
       loyaltyHotStoneRedemptions(transactions, normalizedEmail) < plan.freeHotStonePerMonth,
@@ -3510,23 +3527,8 @@ async function getMemberBenefit(sheets, email, settings) {
   };
 }
 
-function isSingleSessionPurchase(serviceName) {
-  return !/(package|bundle|add[\s-]?on|couple|gift\s*card|top[\s-]?up)/i.test(String(serviceName || ''));
-}
-
-function getFirstPaidSingleSessionBookingId(rows, email) {
-  const candidates = rows.filter((row) => {
-    const total = Number(row[11]) || 0;
-    const paidAmount = Number(row[10]) || 0;
-    return normalizeLoyaltyEmail(row[3]) === email &&
-      total > 0 && paidAmount > 0 && paidAmount + 0.005 >= total &&
-      isSingleSessionPurchase(row[5]) &&
-      isAppointmentCompleteByTime(row[7], row[8], row[12]);
-  });
-  candidates.sort((a, b) =>
-    parseBookingDateTime(a[7], a[8]).localeCompare(parseBookingDateTime(b[7], b[8])),
-  );
-  return String(candidates[0]?.[0] || '');
+function isRewardEligibleSession(serviceName) {
+  return !/(package|bundle|gift\s*card|top[\s-]?up)/i.test(String(serviceName || ''));
 }
 
 async function ensureMarketingContactsSheet(sheets) {
@@ -4527,22 +4529,30 @@ async function sendMembershipEmail(gmail, member, settings, businessProfile, eve
   const type = String(member.membershipType || 'regular').toLowerCase();
   const plan = settings.membershipPlans[type];
   const title = type === 'gold' ? 'Gold membership' : type === 'platinum' ? 'Platinum company top-up' : type === 'silver' ? 'Silver corporate membership' : 'Points rewards membership';
-  const monthlyFee = plan?.monthlyFee || 0;
+  const planFee = plan?.monthlyFee || 0;
   const discountPercent = plan?.discountPercent || 0;
   const businessName = businessProfile.businessName || 'MY THAI THAI';
   const details = event === 'topup'
     ? `Your Platinum top-up payment has been recorded. Your prepaid-hour balance is now ${Number(member.hoursBalance || 0).toFixed(2)} hours.`
     : event === 'payment'
-    ? `Your ${title} payment has been recorded through ${member.paidThrough}. You are eligible for ${discountPercent}% off eligible services while your membership is active.`
+    ? `Your ${title} payment has been recorded from ${member.paidFrom || 'the selected start date'} through ${member.paidThrough}. You are eligible for ${discountPercent}% off eligible services while your membership is active.`
     : type === 'regular'
-      ? `You are enrolled in the points rewards program. Earn ${settings.pointsPerDollar} points per $1 actually paid, with ${settings.firstSessionMultiplier}x points on your first single-session purchase. Redeem ${settings.redemptionPoints} points for $${settings.redemptionValue} off.`
+      ? `You are enrolled in the points rewards program. Earn ${settings.pointsPerSession} points for each completed, fully paid session. Redeem ${settings.redemptionPoints} points for ${settings.redemptionDiscountPercent}% off a paid booking.`
       : type === 'platinum'
         ? `Your Platinum company membership has been recorded for ${member.organization || 'your company'}${member.companyId ? ` (company ID ${member.companyId})` : ''}. Each confirmed $${settings.membershipPlans.platinum.topUpPrice} top-up adds ${settings.membershipPlans.platinum.includedHours} prepaid hours. Active benefits include ${settings.membershipPlans.platinum.discountPercent}% off services and $${settings.membershipPlans.platinum.hotStoneDiscount} off each Hot Stone add-on. The owner must confirm each top-up payment before hours are added.`
-        : `Your ${title} has been recorded. The monthly fee is $${monthlyFee.toFixed(2)} and the benefit is ${discountPercent}% off services${type === 'gold' ? `, ${plan.pointsMultiplier}x points, and ${plan.freeHotStonePerMonth} free Hot Stone add-on(s) per month` : ` for up to ${settings.membershipPlans.silver.maxEmployees} employees at ${member.organization || 'your organization'}`}. Eligibility is active through ${member.paidThrough || 'only after an owner records payment'}.`;
+        : type === 'gold'
+          ? member.paidThrough
+            ? `Your Gold membership is active${member.paidFrom ? ` from ${member.paidFrom}` : ''} through ${member.paidThrough}. The plan is $${planFee.toFixed(2)} for ${plan.durationMonths} months and includes ${discountPercent}% off sessions, plus Standard rewards.`
+            : `Your Gold program request has been recorded. There is no charge now. The standard plan is $${planFee.toFixed(2)} for ${plan.durationMonths} months and includes ${discountPercent}% off sessions while active, plus Standard rewards. Your Gold dates and activation will be managed by the clinic.`
+          : `Your ${title} has been recorded. The monthly fee is $${planFee.toFixed(2)} and the benefit is ${discountPercent}% off services for up to ${settings.membershipPlans.silver.maxEmployees} employees at ${member.organization || 'your organization'}. Eligibility is active through ${member.paidThrough || 'only after an owner records payment'}.`;
   const isTopUp = event === 'topup';
   const isPayment = event === 'payment';
   const intro = event === 'welcome' && type === 'platinum'
     ? `Your Platinum company request is recorded for ${member.organization || 'your company'}${member.companyId ? ` (employee/company ID ${member.companyId})` : ''}. The clinic will verify the company and confirm payment before activating hours and booking benefits.`
+    : event === 'welcome' && type === 'gold'
+      ? member.paidThrough
+        ? `Your Gold membership is active${member.paidFrom ? ` from ${member.paidFrom}` : ''} through ${member.paidThrough}.`
+        : `Your Gold program request is recorded. No payment has been collected. The clinic will confirm the start and end dates and payment before activating your Gold benefits.`
     : details;
   const emailDetails = isTopUp
     ? [
@@ -4712,7 +4722,6 @@ async function sendLoyaltyRedemptionEmail(gmail, member, redemption, businessPro
     details: [
       { label: 'Booking', value: redemption.bookingId },
       { label: 'Points remaining', value: redemption.pointsBalance.toLocaleString() },
-      { label: 'Remaining reward value', value: `$${redemption.balanceValue.toFixed(2)}` },
       { label: 'Receipt number', value: 'Pending receipt issuance' },
     ],
     note: 'The discount is linked to this booking and will appear on the receipt when the clinic issues it.',
@@ -6955,10 +6964,9 @@ export default async function handler(req, res) {
       const settings = await getPublicLoyaltySettings();
       return res.status(200).json({
         enabled: settings.enabled,
-        pointsPerDollar: settings.pointsPerDollar,
-        firstSessionMultiplier: settings.firstSessionMultiplier,
+        pointsPerSession: settings.pointsPerSession,
         redemptionPoints: settings.redemptionPoints,
-        redemptionValue: settings.redemptionValue,
+        redemptionDiscountPercent: settings.redemptionDiscountPercent,
         membershipPlans: settings.membershipPlans,
         tiers: settings.tiers,
       });
@@ -6976,7 +6984,8 @@ export default async function handler(req, res) {
         eligible: Boolean(benefit),
         membershipType: benefit?.type || '',
         discountPercent: benefit?.discountPercent || 0,
-        pointsMultiplier: benefit?.pointsMultiplier || 1,
+        paidFrom: benefit?.paidFrom || '',
+        paidThrough: benefit?.paidThrough || '',
         freeHotStonePerMonth: benefit?.freeHotStonePerMonth || 0,
         freeHotStoneAvailable: Boolean(benefit?.freeHotStoneAvailable),
         hotStoneDiscount: benefit?.hotStoneDiscount || 0,
@@ -6990,7 +6999,7 @@ export default async function handler(req, res) {
       const settings = await getLoyaltySettings();
       const bigquery = getBigQueryClient();
       const [membersResult, ledgerResult, bookingsResult] = await Promise.all([
-        bqLoyaltyValuesGet('LoyaltyMembers!A:K'),
+        bqLoyaltyValuesGet('LoyaltyMembers!A:L'),
         bqLoyaltyValuesGet('LoyaltyLedger!A:J'),
         bqFetchBookingRows(bigquery),
       ]);
@@ -7050,6 +7059,7 @@ export default async function handler(req, res) {
           membershipType,
           organization: row[6] || '',
           paidThrough: row[7] || '',
+          paidFrom: row[11] || '',
           companyId: row[8] || '',
           companyContactEmail: row[9] || '',
           isPrimaryContact: isPrimaryContactFlag(row[10]),
@@ -7084,10 +7094,6 @@ export default async function handler(req, res) {
       const earnedBookingIds = new Set(transactions.filter((item) => item.type === 'EARN' && item.bookingId).map((item) => `${item.email}:${item.bookingId}`));
       const usedBookingIds = new Set(transactions.filter((item) => item.type === 'USE' && item.bookingId).map((item) => `${item.email}:${item.bookingId}`));
       const hotStoneBookingIds = new Set(transactions.filter((item) => item.type === 'HOTSTONE' && item.bookingId).map((item) => `${item.email}:${item.bookingId}`));
-      const firstSessionBookingByEmail = new Map(members.map((member) => [
-        member.email,
-        getFirstPaidSingleSessionBookingId(bookingDataRows, member.email),
-      ]));
       const customerDirectory = new Map();
       bookingDataRows.forEach((row) => {
         const email = normalizeLoyaltyEmail(row[3]);
@@ -7129,16 +7135,10 @@ export default async function handler(req, res) {
         const freeHotStone = member.membershipType === 'gold' &&
           member.freeHotStoneAvailable &&
           String(row[5] || '').toLowerCase().includes('hot stone add-on');
-        const firstSession = firstSessionBookingByEmail.get(email) === bookingId;
-        const plan = settings.membershipPlans[member.membershipType];
-        const pointsMultiplier = firstSession
-          ? settings.firstSessionMultiplier
-          : member.membershipActive && member.membershipType === 'gold'
-            ? plan.pointsMultiplier
-            : 1;
         const paidAmount = Number(row[10]) || 0;
-        const points = paidAmount > 0 && (Number(row[11]) || 0) > 0 && paidAmount + 0.005 >= Number(row[11])
-          ? Math.floor(paidAmount * settings.pointsPerDollar * pointsMultiplier)
+        const points = paidAmount > 0 && (Number(row[11]) || 0) > 0 && paidAmount + 0.005 >= Number(row[11]) &&
+          isRewardEligibleSession(row[5])
+          ? settings.pointsPerSession
           : 0;
         return {
           id: bookingId,
@@ -7148,8 +7148,6 @@ export default async function handler(req, res) {
           serviceName: row[5] || '',
           paidAmount,
           points,
-          pointsMultiplier,
-          firstSession,
           hoursToUse,
           freeHotStone,
         };
@@ -7190,6 +7188,7 @@ export default async function handler(req, res) {
       const phone = String(req.body?.phone || '').trim().slice(0, 50);
       const membershipType = String(req.body?.membershipType || '').toLowerCase();
       const organization = String(req.body?.organization || '').trim().slice(0, 120);
+      const paidFrom = String(req.body?.paidFrom || '').trim();
       const paidThrough = String(req.body?.paidThrough || '').trim();
       const companyId = String(req.body?.companyId || '').trim().slice(0, 120);
       let companyContactEmail = normalizeLoyaltyEmail(req.body?.companyContactEmail);
@@ -7210,10 +7209,16 @@ export default async function handler(req, res) {
       if (paidThrough && !isValidMembershipDate(paidThrough)) {
         return res.status(400).json({ message: 'Paid-through date must be a valid YYYY-MM-DD date.' });
       }
+      if (paidFrom && !isValidMembershipDate(paidFrom)) {
+        return res.status(400).json({ message: 'Paid-from date must be a valid YYYY-MM-DD date.' });
+      }
+      if (paidFrom && paidThrough && paidFrom > paidThrough) {
+        return res.status(400).json({ message: 'Paid-from date must be on or before the paid-through date.' });
+      }
       const settings = await getLoyaltySettings();
       if (!settings.enabled) return res.status(409).json({ message: 'The loyalty program is currently paused.' });
       await ensureLoyaltyTables();
-      const membersResult = await bqLoyaltyValuesGet('LoyaltyMembers!A:K');
+      const membersResult = await bqLoyaltyValuesGet('LoyaltyMembers!A:L');
       const rows = membersResult.data.values || [];
       const existingIndex = rows.findIndex((row, index) => index > 0 && normalizeLoyaltyEmail(row[0]) === email);
       if (membershipType === 'platinum' && !companyContactEmail) {
@@ -7251,16 +7256,17 @@ export default async function handler(req, res) {
         enrolledAt: existing[3] || now,
         membershipType,
         organization: ['silver', 'platinum'].includes(membershipType) ? organization : '',
-        paidThrough: membershipType === 'regular' ? '' : paidThrough,
+        paidThrough: membershipType === 'regular' ? '' : paidThrough || existing[7] || '',
+        paidFrom: membershipType === 'regular' ? '' : paidFrom || existing[11] || '',
         companyId: membershipType === 'platinum' ? companyId : '',
         companyContactEmail: membershipType === 'platinum' ? companyContactEmail : '',
         isPrimaryContact: isPrimaryOwner,
       };
-      const values = [email, name, phone, member.enrolledAt, now, member.membershipType, member.organization, member.paidThrough, member.companyId, member.companyContactEmail, isPrimaryOwner ? 'Y' : ''];
+      const values = [email, name, phone, member.enrolledAt, now, member.membershipType, member.organization, member.paidThrough, member.companyId, member.companyContactEmail, isPrimaryOwner ? 'Y' : '', member.paidFrom];
       if (existingIndex >= 1) {
-        await bqLoyaltyValuesUpdate(`LoyaltyMembers!A${existingIndex + 1}:K${existingIndex + 1}`, [values]);
+        await bqLoyaltyValuesUpdate(`LoyaltyMembers!A${existingIndex + 1}:L${existingIndex + 1}`, [values]);
       } else {
-        await bqLoyaltyValuesAppend('LoyaltyMembers!A:K', [values]);
+        await bqLoyaltyValuesAppend('LoyaltyMembers!A:L', [values]);
       }
       if (membershipType === 'platinum' && isPrimaryOwner) {
         await demoteOtherPrimaryContacts(sheets, rows.slice(1), organization, email);
@@ -7546,12 +7552,16 @@ export default async function handler(req, res) {
     if (req.method === 'POST' && view === 'loyalty-payment') {
       const email = normalizeLoyaltyEmail(req.body?.email);
       const organization = String(req.body?.organization || '').trim();
+      const paidFrom = String(req.body?.paidFrom || '').trim();
       const paidThrough = String(req.body?.paidThrough || '').trim();
       if (!isValidMembershipDate(paidThrough)) {
         return res.status(400).json({ message: 'Paid-through date must be a valid YYYY-MM-DD date.' });
       }
+      if (!isValidMembershipDate(paidFrom) || paidFrom > paidThrough) {
+        return res.status(400).json({ message: 'Enter a valid paid-from date on or before the paid-through date.' });
+      }
       const settings = await getLoyaltySettings();
-      const membersResult = await bqLoyaltyValuesGet('LoyaltyMembers!A:J');
+      const membersResult = await bqLoyaltyValuesGet('LoyaltyMembers!A:L');
       const rows = membersResult.data.values || [];
       const matches = rows.slice(1).map((row, index) => ({ row, rowNumber: index + 2 }))
         .filter(({ row }) => organization
@@ -7568,9 +7578,11 @@ export default async function handler(req, res) {
           name: row[1] || '',
           membershipType: String(row[5] || '').toLowerCase(),
           organization: row[6] || '',
+          paidFrom,
           paidThrough,
         };
         await bqLoyaltyValuesUpdate(`LoyaltyMembers!E${rowNumber}:H${rowNumber}`, [[new Date().toISOString(), row[5] || '', row[6] || '', paidThrough]]);
+        await bqLoyaltyValuesUpdate(`LoyaltyMembers!L${rowNumber}`, [[paidFrom]]);
         updatedMembers.push(member);
       }
       const emailFailures = [];
@@ -7585,6 +7597,7 @@ export default async function handler(req, res) {
       if (emailFailures.length) console.error('Membership payment notification failures:', emailFailures);
       return res.status(200).json({
         updatedCount: updatedMembers.length,
+        paidFrom,
         paidThrough,
         emailsSent: updatedMembers.length - emailFailures.length,
         emailFailures,
@@ -7603,7 +7616,7 @@ export default async function handler(req, res) {
       if (!settings.enabled) return res.status(409).json({ message: 'The loyalty program is currently paused.' });
       const bigquery = getBigQueryClient();
       const [membersResult, ledgerResult, bookingsResult] = await Promise.all([
-        bqLoyaltyValuesGet('LoyaltyMembers!A:K'),
+        bqLoyaltyValuesGet('LoyaltyMembers!A:L'),
         bqLoyaltyValuesGet('LoyaltyLedger!A:J'),
         bqFetchBookingRows(bigquery),
       ]);
@@ -7640,17 +7653,8 @@ export default async function handler(req, res) {
       if (!hoursUsed && !freeHotStone && !fullyPaid) {
         return res.status(409).json({ message: 'Record full payment before awarding points for this visit.' });
       }
-      const firstSession = getFirstPaidSingleSessionBookingId(
-        bookingRows[0]?.[0] === 'Booking ID' ? bookingRows.slice(1) : bookingRows,
-        email,
-      ) === bookingId;
-      const pointsMultiplier = firstSession
-        ? settings.firstSessionMultiplier
-        : String(member[5] || '').toLowerCase() === 'gold' && isMembershipActive(member)
-          ? settings.membershipPlans.gold.pointsMultiplier
-          : 1;
-      const points = fullyPaid
-        ? Math.floor(paidAmount * settings.pointsPerDollar * pointsMultiplier)
+      const points = fullyPaid && isRewardEligibleSession(booking[5])
+        ? settings.pointsPerSession
         : 0;
       const createdAt = new Date().toISOString();
       const ledgerEntries = [];
@@ -7669,7 +7673,7 @@ export default async function handler(req, res) {
       if (points > 0) {
         ledgerEntries.push([
           crypto.randomUUID(), email, bookingId, 'EARN', points, 0,
-          `Completed visit: ${booking[5] || 'massage service'}${firstSession ? ` (first-session ${pointsMultiplier}x)` : ` (${pointsMultiplier}x)`}`,
+          `Completed visit: ${booking[5] || 'massage service'}`,
           createdAt, 0,
         ]);
       }
@@ -7779,8 +7783,8 @@ export default async function handler(req, res) {
       }
       const balance = memberTransactions.reduce((sum, row) => sum + (Number(row[4]) || 0), 0);
       if (points > balance) return res.status(409).json({ message: `Insufficient points. Available balance: ${balance}.` });
-      const rewardValue = (points / settings.redemptionPoints) * settings.redemptionValue;
       const preDiscountSubtotal = preTaxSubtotal(bookingTotal, booking[5], booking[9]);
+      const rewardValue = Math.round(preDiscountSubtotal * (points / settings.redemptionPoints) * settings.redemptionDiscountPercent) / 100;
       if (rewardValue > preDiscountSubtotal + 0.005) {
         return res.status(409).json({ message: 'The selected points redemption is greater than the eligible pre-tax purchase amount.' });
       }
@@ -7798,7 +7802,6 @@ export default async function handler(req, res) {
           rewardValue,
           bookingId,
           pointsBalance,
-          balanceValue: pointsBalance / settings.redemptionPoints * settings.redemptionValue,
         }, await getBusinessProfile(sheets));
         emailSent = true;
       } catch (error) {
@@ -8932,6 +8935,7 @@ export default async function handler(req, res) {
                   paidAmount: Number(bookingRow[10]) || 0,
                   total: Number(bookingRow[11]) || 0,
                   durationMinutes: Number(bookingRow[12]) || 0,
+                  ...(dashboardSession.role === 'owner' ? { intakeNotes: bookingRow[14] || '' } : {}),
                   receiptNumber: bookingRow[18] || '',
                   receiptEmailStatus: bookingRow[20] || '',
                   receiptManualDiscount: Number(bookingRow[26]) || 0,
@@ -10975,7 +10979,9 @@ export default async function handler(req, res) {
       console.error('Staff booking notification error:', error);
     }
 
-    const hasLoyaltyEnrollmentRequest = payload.loyaltyOptIn === true || payload.platinumEnrollment === true;
+    const hasLoyaltyEnrollmentRequest = payload.loyaltyOptIn === true ||
+      payload.platinumEnrollment === true ||
+      payload.goldEnrollmentRequested === true;
     let loyaltyEnrollmentSaved = !hasLoyaltyEnrollmentRequest;
     let loyaltyEnrollmentError = '';
     let loyaltyEnrollmentEmailSent = true;
@@ -10987,7 +10993,7 @@ export default async function handler(req, res) {
         if (!loyaltySettings.enabled) throw new Error('The loyalty program is currently paused.');
         const enrollment = await enrollLoyaltyMember(sheets, payload);
         loyaltyEnrollmentSaved = true;
-        if (enrollment.created || payload.platinumEnrollment === true) {
+        if (enrollment.created || payload.platinumEnrollment === true || payload.goldEnrollmentRequested === true) {
           try {
             await sendMembershipEmail(createGmailApi(), {
               email: payload.email,

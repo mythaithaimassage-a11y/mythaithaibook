@@ -2,21 +2,30 @@ import { useEffect, useRef, useState } from 'react';
 import { Award, X } from 'lucide-react';
 import { useTranslation } from './localization';
 
-type Props = { name: string; email: string; phone: string };
+type Props = { name: string; email: string; phone: string; durationMonths?: number };
 
-const oneMonthFromToday = () => {
+const membershipDateAfterMonths = (startDate: string, months: number) => {
+  const [year, month, day] = startDate.split('-').map(Number);
+  const target = new Date(year, month - 1 + months, 1, 12);
+  const lastDay = new Date(target.getFullYear(), target.getMonth() + 1, 0, 12).getDate();
+  target.setDate(Math.min(day, lastDay));
+  target.setDate(target.getDate() - 1);
+  return `${target.getFullYear()}-${String(target.getMonth() + 1).padStart(2, '0')}-${String(target.getDate()).padStart(2, '0')}`;
+};
+
+const today = () => {
   const date = new Date();
-  date.setMonth(date.getMonth() + 1);
   return date.toLocaleDateString('en-CA');
 };
 
 // Shortcut next to "Book again": enrols the appointment's customer in the Gold plan without leaving the calendar.
-export default function EnrollGold({ name, email, phone }: Props) {
+export default function EnrollGold({ name, email, phone, durationMonths = 2 }: Props) {
   const { translate: tr } = useTranslation();
   const dialog = useRef<HTMLDialogElement>(null);
   const [eligible, setEligible] = useState<boolean | null>(null);
   const [open, setOpen] = useState(false);
-  const [paidThrough, setPaidThrough] = useState(oneMonthFromToday);
+  const [paidFrom, setPaidFrom] = useState(today);
+  const [paidThrough, setPaidThrough] = useState(() => membershipDateAfterMonths(today(), durationMonths));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [done, setDone] = useState(false);
@@ -47,7 +56,7 @@ export default function EnrollGold({ name, email, phone }: Props) {
       const response = await fetch('/api/booking?view=loyalty-member', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, email, phone, membershipType: 'gold', paidThrough }),
+        body: JSON.stringify({ name, email, phone, membershipType: 'gold', paidFrom, paidThrough }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || 'Unable to enroll this customer.');
@@ -72,7 +81,10 @@ export default function EnrollGold({ name, email, phone }: Props) {
           <button type="button" disabled={saving} onClick={() => setOpen(false)} aria-label={tr('Close')} className="rounded-lg p-2 hover:bg-stone-100"><X className="h-5 w-5" /></button>
         </div>
         <form onSubmit={(event) => void submit(event)} className="space-y-4 p-5">
-          <label className="block text-xs font-bold text-stone-700">{tr('Paid through')}
+          <label className="block text-xs font-bold text-stone-700">{tr('Start date')}
+            <input required type="date" value={paidFrom} onChange={(event) => { setPaidFrom(event.target.value); setPaidThrough(membershipDateAfterMonths(event.target.value, durationMonths)); }} className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2.5 text-sm font-normal" />
+          </label>
+          <label className="block text-xs font-bold text-stone-700">{tr('End date')}
             <input required type="date" value={paidThrough} onChange={(event) => setPaidThrough(event.target.value)} className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2.5 text-sm font-normal" />
           </label>
           <p className="text-xs text-stone-500">{tr('The customer is emailed their Gold membership details.')}</p>

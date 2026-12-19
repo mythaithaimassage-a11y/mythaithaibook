@@ -54,6 +54,16 @@ const MOCK_BRANCHES = [
   { id: 1, name: "Mississauga Central", address: "4310 Sherwoodtowne Blvd", city: "Mississauga, ON", phone: "+1 437 848 4436" }
 ];
 
+function membershipDateAfterMonths(startDate, months) {
+  const [year, month, day] = String(startDate).split('-').map(Number);
+  if (!year || !month || !day) return '';
+  const target = new Date(year, month - 1 + months, 1, 12);
+  const targetLastDay = new Date(target.getFullYear(), target.getMonth() + 1, 0, 12).getDate();
+  target.setDate(Math.min(day, targetLastDay));
+  target.setDate(target.getDate() - 1);
+  return `${target.getFullYear()}-${String(target.getMonth() + 1).padStart(2, '0')}-${String(target.getDate()).padStart(2, '0')}`;
+}
+
 const INITIAL_SERVICES = [
   // Thai Traditional Massage (Deep Tissue - No oil)
   { id: 1, name: "Thai Traditional Massage (30 min)", category: "Thai Traditional", duration: 30, price: 60, deposit: 15, isRmt: false, taxRate: 0.13, description: "Deep Tissue Massage (No oil)" },
@@ -2497,6 +2507,7 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
   const [loyaltyProgramError, setLoyaltyProgramError] = useState('');
   const [membershipBenefit, setMembershipBenefit] = useState(null);
   const [membershipCheckMessage, setMembershipCheckMessage] = useState('');
+  const [showGoldPlanDialog, setShowGoldPlanDialog] = useState(false);
   const [squareEnabled, setSquareEnabled] = useState(false);
   const [squareCheckoutLoading, setSquareCheckoutLoading] = useState(false);
   const [squareCheckoutError, setSquareCheckoutError] = useState('');
@@ -2517,6 +2528,7 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
     time: null,
     marketingOptIn: false,
     loyaltyOptIn: false,
+    goldEnrollmentRequested: false,
     platinumEnrollment: false,
     companyName: '',
     companyId: '',
@@ -2712,8 +2724,8 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
         const planName = data.membershipType === 'gold' ? 'Gold' : data.membershipType === 'platinum' ? 'Platinum' : 'Silver';
         const benefits = data.membershipType === 'platinum'
           ? `${data.discountPercent}% off services, $${data.hotStoneDiscount} off Hot Stone add-ons, ${Number(data.hoursBalance).toFixed(2)} prepaid hours remain`
-          : `${data.discountPercent}% off services${data.membershipType === 'gold' ? `, ${data.pointsMultiplier}x points and ${data.freeHotStonePerMonth} free Hot Stone add-on(s) per month${data.freeHotStoneAvailable ? ' available now' : ''}` : ''}`;
-        setMembershipCheckMessage(`${planName} membership active: ${benefits}.`);
+          : `${data.discountPercent}% off services${data.membershipType === 'gold' ? `, Standard Rewards included (${loyaltyProgram?.pointsPerSession || 100} points per completed session)${data.freeHotStonePerMonth ? ` and ${data.freeHotStonePerMonth} free Hot Stone add-on(s) per month${data.freeHotStoneAvailable ? ' available now' : ''}` : ''}` : ''}`;
+        setMembershipCheckMessage(`${planName} membership active ${data.paidFrom || data.paidThrough ? `from ${data.paidFrom || 'the recorded start'} through ${data.paidThrough || 'the recorded end'}` : ''}: ${benefits}.`);
       } else {
         setMembershipBenefit(null);
         setMembershipCheckMessage('No active paid membership found. Regular points rewards remain available.');
@@ -2889,7 +2901,8 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
       phone: bookingData.customer.phone,
       email: bookingData.customer.email,
       marketingOptIn: bookingData.marketingOptIn,
-      loyaltyOptIn: bookingData.loyaltyOptIn,
+      loyaltyOptIn: bookingData.loyaltyOptIn || bookingData.goldEnrollmentRequested,
+      goldEnrollmentRequested: bookingData.goldEnrollmentRequested,
       platinumEnrollment: bookingData.platinumEnrollment,
       companyName: bookingData.companyName,
       companyId: bookingData.companyId,
@@ -2912,6 +2925,7 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
         !medicalHistorySkipped ? `Pressure: ${bookingData.intake.pressure}` : '',
         !medicalHistorySkipped && bookingData.intake.focusAreas ? `Focus areas: ${bookingData.intake.focusAreas}` : '',
         !medicalHistorySkipped && bookingData.intake.injuries ? `Injuries: ${bookingData.intake.injuries}` : '',
+        bookingData.goldEnrollmentRequested ? 'Gold membership requested; pending clinic confirmation and date activation' : '',
         isCoupleService && bookingData.guestTwoName.trim() ? `Guest 2: ${bookingData.guestTwoName.trim()}` : '',
       ].filter(Boolean).join('; '),
       skipPatientHistory: medicalHistorySkipped,
@@ -2931,12 +2945,12 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
 
     // Use the Vercel route by default; retain support for a configured webhook.
     const syncResult = await sendBookingToGoogleSheets(
-      bookingData.marketingOptIn || bookingData.loyaltyOptIn || bookingData.platinumEnrollment || membershipBenefit ? '' : sheetsWebhookUrl,
+      bookingData.marketingOptIn || bookingData.loyaltyOptIn || bookingData.goldEnrollmentRequested || bookingData.platinumEnrollment || membershipBenefit ? '' : sheetsWebhookUrl,
       payloadForSheets,
     );
     const syncSuccess = syncResult.success;
     setLoyaltyCompanyEmailNotified(syncResult.loyaltyCompanyEmailNotified === true);
-    const hasLoyaltyRequest = bookingData.loyaltyOptIn || bookingData.platinumEnrollment;
+    const hasLoyaltyRequest = bookingData.loyaltyOptIn || bookingData.goldEnrollmentRequested || bookingData.platinumEnrollment;
     if (!syncSuccess || syncResult.emailSent === false || syncResult.patientHistorySaved === false || (bookingData.marketingOptIn && syncResult.marketingConsentSaved === false) || (hasLoyaltyRequest && syncResult.loyaltyEnrollmentSaved === false) || (hasLoyaltyRequest && syncResult.loyaltyEnrollmentEmailSent === false)) {
       setSheetsSyncReason(syncResult.reason || syncResult.emailReason || syncResult.patientHistoryReason || syncResult.marketingConsentReason || syncResult.loyaltyEnrollmentReason || syncResult.loyaltyEnrollmentEmailError || 'The booking sync failed.');
     }
@@ -3557,17 +3571,49 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
                   <input
                     type="checkbox"
                     checked={bookingData.loyaltyOptIn}
-                    disabled={bookingData.platinumEnrollment}
+                    disabled={bookingData.platinumEnrollment || bookingData.goldEnrollmentRequested}
                     onChange={(event) => updateBooking('loyaltyOptIn', event.target.checked)}
                     className="mt-0.5 h-4 w-4 rounded border-indigo-300 text-indigo-700 focus:ring-indigo-600"
                   />
                   <span>
                     <strong className="block text-sm">Join {businessName} Rewards</strong>
-                    <span className="block mt-0.5">Earn {loyaltyProgram.pointsPerDollar} points per $1 actually paid, with {loyaltyProgram.firstSessionMultiplier}x points on your first single-session purchase. Redeem {loyaltyProgram.redemptionPoints.toLocaleString()} points for ${Number(loyaltyProgram.redemptionValue).toFixed(2)} off in clinic. Membership is optional and separate from marketing emails.</span>
-                    <span className="mt-1 block">Gold: ${loyaltyProgram.membershipPlans.gold.monthlyFee}/month, {loyaltyProgram.membershipPlans.gold.discountPercent}% off, {loyaltyProgram.membershipPlans.gold.pointsMultiplier}x points and {loyaltyProgram.membershipPlans.gold.freeHotStonePerMonth} free Hot Stone add-on(s) monthly. Platinum: ${loyaltyProgram.membershipPlans.platinum.topUpPrice} for {loyaltyProgram.membershipPlans.platinum.includedHours} prepaid hours, {loyaltyProgram.membershipPlans.platinum.discountPercent}% off and ${loyaltyProgram.membershipPlans.platinum.hotStoneDiscount} off Hot Stone add-ons.</span>
+                    <span className="block mt-0.5">Earn {loyaltyProgram.pointsPerSession} points for each completed, fully paid session. Redeem {loyaltyProgram.redemptionPoints.toLocaleString()} points for {loyaltyProgram.redemptionDiscountPercent}% off a paid booking receipt. Membership is optional and separate from marketing emails.</span>
+                    <span className="mt-1 block">Platinum: ${loyaltyProgram.membershipPlans.platinum.topUpPrice} for {loyaltyProgram.membershipPlans.platinum.includedHours} prepaid hours, {loyaltyProgram.membershipPlans.platinum.discountPercent}% off and ${loyaltyProgram.membershipPlans.platinum.hotStoneDiscount} off Hot Stone add-ons.</span>
                     <span className="mt-1 block text-indigo-700">Tiers: {loyaltyProgram.tiers.map((tier) => tier.name).join(' · ')}</span>
                   </span>
                 </label>
+              )}
+              {loyaltyProgram?.enabled && (
+                <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 text-xs leading-5 text-amber-950">
+                  {membershipBenefit ? (
+                    <p className="font-semibold">{membershipCheckMessage}</p>
+                  ) : bookingData.goldEnrollmentRequested ? (
+                    <p role="status" className="font-semibold">Gold program requested. The clinic will confirm payment and manage your start and end dates; Standard Rewards are included.</p>
+                  ) : (
+                    <>
+                      <p><strong className="block text-sm">Gold · ${loyaltyProgram.membershipPlans.gold.monthlyFee} for {loyaltyProgram.membershipPlans.gold.durationMonths} months</strong>
+                        {loyaltyProgram.membershipPlans.gold.discountPercent}% off any session while active, with Standard Rewards included ({loyaltyProgram.pointsPerSession} points per completed session; {loyaltyProgram.redemptionPoints.toLocaleString()} points = {loyaltyProgram.redemptionDiscountPercent}% off a paid receipt).
+                      </p>
+                      <button type="button" disabled={bookingData.platinumEnrollment} onClick={() => setShowGoldPlanDialog(true)} className="mt-3 min-h-11 rounded-lg bg-amber-600 px-4 py-2 text-xs font-bold text-white hover:bg-amber-700 disabled:opacity-50">{tr("View Gold plan & request")}</button>
+                    </>
+                  )}
+                  {showGoldPlanDialog && (
+                    <div className="fixed inset-0 z-[90] flex items-center justify-center bg-slate-950/60 p-4" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowGoldPlanDialog(false); }}>
+                      <section role="dialog" aria-modal="true" aria-labelledby="gold-plan-title" className="w-full max-w-md space-y-4 rounded-2xl bg-white p-5 text-stone-800 shadow-2xl sm:p-6">
+                        <div className="flex items-start justify-between gap-3">
+                          <div><p className="text-[10px] font-bold uppercase tracking-wider text-amber-700">MY THAI THAI Rewards</p><h3 id="gold-plan-title" className="mt-1 text-lg font-bold">{tr("Gold program request")}</h3></div>
+                          <button type="button" onClick={() => setShowGoldPlanDialog(false)} aria-label={tr("Close")} className="rounded-lg p-2 text-slate-400 hover:bg-slate-100"><X className="h-4 w-4" /></button>
+                        </div>
+                        <p className="text-sm leading-6">{tr("Gold plan:")} <strong>${loyaltyProgram.membershipPlans.gold.monthlyFee} / {loyaltyProgram.membershipPlans.gold.durationMonths} {tr("months")}</strong>. {loyaltyProgram.membershipPlans.gold.discountPercent}% off any session while active, plus Standard Rewards: {loyaltyProgram.pointsPerSession} points per completed, fully paid session and {loyaltyProgram.redemptionPoints.toLocaleString()} points for {loyaltyProgram.redemptionDiscountPercent}% off a paid receipt.</p>
+                        <p className="rounded-xl bg-amber-50 p-3 text-xs leading-5 text-amber-950">{tr("This submits a request only; no payment is collected now. The clinic will confirm the plan and manage its start and end dates. Your booking is not affected if you do not request Gold.")}</p>
+                        <div className="flex justify-end gap-2">
+                          <button type="button" onClick={() => setShowGoldPlanDialog(false)} className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold">{tr("Cancel")}</button>
+                          <button type="button" disabled={bookingData.platinumEnrollment} onClick={() => { updateBooking('goldEnrollmentRequested', true); updateBooking('loyaltyOptIn', true); setShowGoldPlanDialog(false); }} className="rounded-lg bg-amber-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-amber-700 disabled:opacity-50">{tr("Request Gold")}</button>
+                        </div>
+                      </section>
+                    </div>
+                  )}
+                </div>
               )}
               {loyaltyProgram?.enabled && (
                 <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 text-xs leading-5 text-amber-950">
@@ -3575,6 +3621,7 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
                     <input
                       type="checkbox"
                       checked={bookingData.platinumEnrollment}
+                      disabled={bookingData.goldEnrollmentRequested}
                       onChange={(event) => {
                         updateBooking('platinumEnrollment', event.target.checked);
                         if (event.target.checked) updateBooking('loyaltyOptIn', false);
@@ -4032,6 +4079,12 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
                 <span>The clinic will verify your company and confirm payment before activating prepaid hours and booking benefits. We emailed {bookingData.customer.email}{loyaltyCompanyEmailNotified ? ' and copied the registered company contact' : ''} with the claim details.</span>
               </div>
             )}
+            {bookingData.goldEnrollmentRequested && sheetsSyncStatus === 'success' && (
+              <div className="inline-flex flex-col items-center space-y-1 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-xs text-amber-950">
+                <span className="font-semibold">Gold program request saved; no payment was collected.</span>
+                <span>The clinic will confirm the ${loyaltyProgram?.membershipPlans?.gold?.monthlyFee || 100} / {loyaltyProgram?.membershipPlans?.gold?.durationMonths || 2}-month plan and manage your start and end dates. Standard Rewards are included.</span>
+              </div>
+            )}
 
             {squareEnabled && !paymentSkipped && sheetsSyncStatus !== 'failed' && (
               <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-5 max-w-md mx-auto text-left space-y-3">
@@ -4098,6 +4151,7 @@ function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNe
                     time: null,
                     marketingOptIn: false,
                     loyaltyOptIn: false,
+                    goldEnrollmentRequested: false,
                     platinumEnrollment: false,
                     companyName: '',
                     companyId: '',
@@ -4599,12 +4653,11 @@ function AdminPortal({
   const [loyaltyDashboard, setLoyaltyDashboard] = useState(null);
   const [loyaltySettings, setLoyaltySettings] = useState({
     enabled: true,
-    pointsPerDollar: 10,
-    firstSessionMultiplier: 5,
-    redemptionPoints: 10000,
-    redemptionValue: 10,
+    pointsPerSession: 100,
+    redemptionPoints: 1000,
+    redemptionDiscountPercent: 5,
     membershipPlans: {
-      gold: { monthlyFee: 39, discountPercent: 10, pointsMultiplier: 1.5, freeHotStonePerMonth: 1 },
+      gold: { monthlyFee: 100, durationMonths: 2, discountPercent: 10, freeHotStonePerMonth: 1 },
       platinum: { topUpPrice: 1500, includedHours: 50, discountPercent: 30, hotStoneDiscount: 10, hotStoneSurcharge: 5 },
       silver: { monthlyFee: 250, discountPercent: 5, maxEmployees: 50 },
     },
@@ -4628,6 +4681,7 @@ function AdminPortal({
   const [isOnboardingLoyaltyMember, setIsOnboardingLoyaltyMember] = useState(false);
   const [selectedTopUpMember, setSelectedTopUpMember] = useState(null);
   const [selectedMembershipPayment, setSelectedMembershipPayment] = useState(null);
+  const [membershipPaidFrom, setMembershipPaidFrom] = useState('');
   const [membershipPaidThrough, setMembershipPaidThrough] = useState('');
   const [memberPendingRemoval, setMemberPendingRemoval] = useState(null);
   const [companyPendingRemoval, setCompanyPendingRemoval] = useState('');
@@ -5156,7 +5210,7 @@ function AdminPortal({
 
   const recordMembershipPayment = async (event) => {
     event.preventDefault();
-    if (!selectedMembershipPayment || !membershipPaidThrough) return;
+    if (!selectedMembershipPayment || !membershipPaidFrom || !membershipPaidThrough) return;
     setLoyaltyActionId(selectedMembershipPayment.email);
     setLoyaltyError('');
     setLoyaltyNotice('');
@@ -5167,14 +5221,16 @@ function AdminPortal({
         body: JSON.stringify({
           email: selectedMembershipPayment.email,
           organization: selectedMembershipPayment.membershipType === 'silver' ? selectedMembershipPayment.organization : '',
+          paidFrom: membershipPaidFrom,
           paidThrough: membershipPaidThrough,
         }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || 'Unable to record membership payment.');
       const emailStatus = data.emailFailures?.length ? message(" {value0} payment notification(s) failed.", { value0: data.emailFailures.length }) : message(" Payment confirmations emailed to {value0} member(s).", { value0: data.emailsSent });
-      setLoyaltyNotice(message("Payment recorded through {value0} for {value1} member(s).{value2}", { value0: data.paidThrough, value1: data.updatedCount, value2: emailStatus }));
+      setLoyaltyNotice(message("Payment recorded from {value0} through {value1} for {value2} member(s).{value3}", { value0: data.paidFrom, value1: data.paidThrough, value2: data.updatedCount, value3: emailStatus }));
       setSelectedMembershipPayment(null);
+      setMembershipPaidFrom('');
       setMembershipPaidThrough('');
       await loadLoyaltyDashboard();
     } catch (error) {
@@ -8485,29 +8541,27 @@ function AdminPortal({
                 <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
                   <div>
                     <h3 className="text-base font-semibold text-slate-900">{tr("Program settings")}</h3>
-                    <MobileHelp><p className="mt-1 text-xs leading-5 text-slate-500">{tr("Configure Standard, Gold and Platinum benefits. Point awards use service amounts actually paid, and existing ledger entries are unchanged.")}</p></MobileHelp>
+                    <MobileHelp><p className="mt-1 text-xs leading-5 text-slate-500">{tr("Configure Standard, Gold and Platinum benefits. Standard points are awarded for completed, fully paid sessions; existing ledger entries are unchanged.")}</p></MobileHelp>
                   </div>
                   <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-700">
                     <input type="checkbox" checked={loyaltySettings.enabled} onChange={(event) => setLoyaltySettings((current) => ({ ...current, enabled: event.target.checked }))} className="h-4 w-4 rounded border-slate-300 text-indigo-700 focus:ring-indigo-600" />{tr("Program accepting members")}</label>
                 </div>
                 <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                  <label className="text-xs font-semibold text-slate-600">{tr("Standard points per $1 paid")}<input type="number" min="0.01" max="100" step="0.01" required value={loyaltySettings.pointsPerDollar} onChange={(event) => setLoyaltySettings((current) => ({ ...current, pointsPerDollar: event.target.value }))} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm text-slate-900" />
-                  </label>
-                  <label className="text-xs font-semibold text-slate-600">{tr("First single-session multiplier")}<input type="number" min="1" max="100" step="0.1" required value={loyaltySettings.firstSessionMultiplier} onChange={(event) => setLoyaltySettings((current) => ({ ...current, firstSessionMultiplier: event.target.value }))} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm text-slate-900" />
+                  <label className="text-xs font-semibold text-slate-600">{tr("Standard points per completed session")}<input type="number" min="1" max="10000" step="1" required value={loyaltySettings.pointsPerSession} onChange={(event) => setLoyaltySettings((current) => ({ ...current, pointsPerSession: event.target.value }))} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm text-slate-900" />
                   </label>
                   <label className="text-xs font-semibold text-slate-600">{tr("Points per reward")}<input type="number" min="1" max="1000000" step="1" required value={loyaltySettings.redemptionPoints} onChange={(event) => setLoyaltySettings((current) => ({ ...current, redemptionPoints: event.target.value }))} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm text-slate-900" />
                   </label>
-                  <label className="text-xs font-semibold text-slate-600">{tr("Reward value ($)")}<input type="number" min="0.01" max="10000" step="0.01" required value={loyaltySettings.redemptionValue} onChange={(event) => setLoyaltySettings((current) => ({ ...current, redemptionValue: event.target.value }))} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm text-slate-900" />
+                  <label className="text-xs font-semibold text-slate-600">{tr("Receipt discount per reward (%)")}<input type="number" min="0.01" max="100" step="0.1" required value={loyaltySettings.redemptionDiscountPercent} onChange={(event) => setLoyaltySettings((current) => ({ ...current, redemptionDiscountPercent: event.target.value }))} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm text-slate-900" />
                   </label>
                 </div>
                 <section className="space-y-3 rounded-xl border border-indigo-100 bg-indigo-50/50 p-4">
-                  <h4 className="text-sm font-semibold text-indigo-950">{tr("Gold monthly")}</h4>
+                  <h4 className="text-sm font-semibold text-indigo-950">{tr("Gold plan")}</h4>
                   <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                    <label className="text-xs font-semibold text-slate-700">{tr("Monthly fee ($)")}<input type="number" min="0" max="100000" step="0.01" required value={loyaltySettings.membershipPlans.gold.monthlyFee} onChange={(event) => setLoyaltySettings((current) => ({ ...current, membershipPlans: { ...current.membershipPlans, gold: { ...current.membershipPlans.gold, monthlyFee: event.target.value } } }))} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm" />
+                    <label className="text-xs font-semibold text-slate-700">{tr("Plan fee ($)")}<input type="number" min="0" max="100000" step="0.01" required value={loyaltySettings.membershipPlans.gold.monthlyFee} onChange={(event) => setLoyaltySettings((current) => ({ ...current, membershipPlans: { ...current.membershipPlans, gold: { ...current.membershipPlans.gold, monthlyFee: event.target.value } } }))} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm" />
+                    </label>
+                    <label className="text-xs font-semibold text-slate-700">{tr("Plan duration (months)")}<input type="number" min="1" max="36" step="1" required value={loyaltySettings.membershipPlans.gold.durationMonths} onChange={(event) => setLoyaltySettings((current) => ({ ...current, membershipPlans: { ...current.membershipPlans, gold: { ...current.membershipPlans.gold, durationMonths: event.target.value } } }))} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm" />
                     </label>
                     <label className="text-xs font-semibold text-slate-700">{tr("Service discount (%)")}<input type="number" min="0" max="100" step="0.1" required value={loyaltySettings.membershipPlans.gold.discountPercent} onChange={(event) => setLoyaltySettings((current) => ({ ...current, membershipPlans: { ...current.membershipPlans, gold: { ...current.membershipPlans.gold, discountPercent: event.target.value } } }))} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm" />
-                    </label>
-                    <label className="text-xs font-semibold text-slate-700">{tr("Points multiplier")}<input type="number" min="0" max="100" step="0.1" required value={loyaltySettings.membershipPlans.gold.pointsMultiplier} onChange={(event) => setLoyaltySettings((current) => ({ ...current, membershipPlans: { ...current.membershipPlans, gold: { ...current.membershipPlans.gold, pointsMultiplier: event.target.value } } }))} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm" />
                     </label>
                     <label className="text-xs font-semibold text-slate-700">{tr("Free Hot Stone add-ons / month")}<input type="number" min="0" max="100" step="1" required value={loyaltySettings.membershipPlans.gold.freeHotStonePerMonth} onChange={(event) => setLoyaltySettings((current) => ({ ...current, membershipPlans: { ...current.membershipPlans, gold: { ...current.membershipPlans.gold, freeHotStonePerMonth: event.target.value } } }))} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm" />
                     </label>
@@ -8547,7 +8601,7 @@ function AdminPortal({
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
-                  <p className="text-[11px] leading-5 text-slate-500">{tr("Example reward:")} {loyaltySettings.redemptionPoints || 0} {tr("points = $")}{Number(loyaltySettings.redemptionValue || 0).toFixed(2)} {tr("off in clinic.")}</p>
+                  <p className="text-[11px] leading-5 text-slate-500">{tr("Example reward:")} {loyaltySettings.redemptionPoints || 0} {tr("points =")}{Number(loyaltySettings.redemptionDiscountPercent || 0)}% {tr("off in clinic, applied to the eligible pre-tax amount.")}</p>
                   <button type="submit" disabled={isSavingLoyalty || isLoadingLoyalty} className="inline-flex items-center gap-2 rounded-lg bg-indigo-950 px-4 py-2.5 text-xs font-semibold text-white hover:bg-indigo-800 disabled:opacity-50">{isSavingLoyalty ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}{tr("Save program settings")}</button>
                 </div>
               </form>
@@ -8622,7 +8676,7 @@ function AdminPortal({
                             <td className="px-5 py-3 font-medium text-slate-900">{booking.customerName}<span className="mt-0.5 block text-[10px] font-normal text-slate-500">{booking.email}</span></td>
                             <td className="px-4 py-3 text-slate-700">{booking.date}<span className="mt-0.5 block text-[10px] text-slate-500">{tr(booking.serviceName)} · {booking.id}</span></td>
                             <td className="px-4 py-3 text-right tabular-nums text-slate-700">${booking.paidAmount.toFixed(2)}</td>
-                            <td className="px-5 py-3 text-right font-semibold text-indigo-800">{booking.points ? tr("+{value0} pts", { value0: booking.points }) : booking.hoursToUse ? tr("{value0} hrs", { value0: booking.hoursToUse.toFixed(2) }) : booking.freeHotStone ? tr("Free add-on") : '—'}{booking.firstSession && <span className="mt-0.5 block text-[10px] font-normal">{tr("First session ·")} {booking.pointsMultiplier}{tr("x")}</span>}</td>
+                            <td className="px-5 py-3 text-right font-semibold text-indigo-800">{booking.points ? tr("+{value0} pts", { value0: booking.points }) : booking.hoursToUse ? tr("{value0} hrs", { value0: booking.hoursToUse.toFixed(2) }) : booking.freeHotStone ? tr("Free add-on") : '—'}</td>
                             <td className="px-5 py-3 text-right"><button type="button" disabled={loyaltyActionId === booking.id || !loyaltySettings.enabled} onClick={() => awardLoyaltyPoints(booking)} className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-950 px-3 py-2 text-[11px] font-semibold text-white hover:bg-indigo-800 disabled:opacity-50"><CheckCircle2 className="h-3.5 w-3.5" />{loyaltyActionId === booking.id ? tr("Awarding…") : tr("Confirm & award")}</button></td>
                           </tr>
                         ))}
@@ -8656,14 +8710,14 @@ function AdminPortal({
                             <tr key={member.email} className="hover:bg-slate-50">
                               <td className="px-5 py-3 font-medium text-slate-900">{member.name || tr("Member")}<span className="mt-0.5 block text-[10px] font-normal text-slate-500">{member.email}{member.phone ? tr(" · {value0}", { value0: member.phone }) : ''}</span></td>
                               <td className="px-4 py-3"><span className="rounded-full bg-indigo-50 px-2.5 py-1 text-[10px] font-semibold text-indigo-800">{member.membershipType === 'gold' ? tr("Gold") : member.membershipType === 'platinum' ? tr("Platinum · Company") : member.membershipType === 'silver' ? tr("Legacy Silver · Corporate") : tr("Standard · {value0}", { value0: member.tier })}</span>{member.membershipType === 'platinum' && member.isPrimaryContact && <span className="ml-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">{tr("Primary contact")}</span>}{member.organization && <span className="mt-1 block text-[10px] text-slate-500">{member.organization}{member.companyId ? tr(" · ID {value0}", { value0: member.companyId }) : ''}{member.companyContactEmail ? tr(" · Contact: {value0}", { value0: member.companyContactEmail }) : ''}</span>}</td>
-                              <td className="px-4 py-3 text-xs">{member.membershipType === 'regular' ? <span className="text-slate-500">{tr("Points program")}</span> : member.membershipType === 'platinum' ? <><span className={member.membershipActive ? 'font-semibold text-emerald-700' : 'font-semibold text-amber-700'}>{member.membershipActive ? tr("{value0}% off active", { value0: member.membershipDiscountPercent }) : tr("Top-up required")}</span><span className="mt-1 block text-[10px] text-slate-500">{member.prepaidHoursBalance.toFixed(2)} {tr("shared prepaid hours remain · $")}{loyaltySettings.membershipPlans.platinum.hotStoneDiscount} {tr("off Hot Stone add-on")}</span></> : <><span className={member.membershipActive ? 'font-semibold text-emerald-700' : 'font-semibold text-amber-700'}>{member.membershipActive ? tr("{value0}% off active", { value0: member.membershipDiscountPercent }) : tr("Payment required")}</span><span className="mt-1 block text-[10px] text-slate-500">{tr("Paid through:")} {member.paidThrough || tr("not recorded")}{member.membershipType === 'gold' ? tr(" · Hot Stone add-on {value0} this month", { value0: member.freeHotStoneAvailable ? 'available' : 'used' }) : ''}</span></>}</td>
+                              <td className="px-4 py-3 text-xs">{member.membershipType === 'regular' ? <span className="text-slate-500">{tr("Points program")}</span> : member.membershipType === 'platinum' ? <><span className={member.membershipActive ? 'font-semibold text-emerald-700' : 'font-semibold text-amber-700'}>{member.membershipActive ? tr("{value0}% off active", { value0: member.membershipDiscountPercent }) : tr("Top-up required")}</span><span className="mt-1 block text-[10px] text-slate-500">{member.prepaidHoursBalance.toFixed(2)} {tr("shared prepaid hours remain · $")}{loyaltySettings.membershipPlans.platinum.hotStoneDiscount} {tr("off Hot Stone add-on")}</span></> : <><span className={member.membershipActive ? 'font-semibold text-emerald-700' : 'font-semibold text-amber-700'}>{member.membershipActive ? tr("{value0}% off active", { value0: member.membershipDiscountPercent }) : member.membershipType === 'gold' && !member.paidThrough ? tr("Gold request pending") : tr("Payment required")}</span><span className="mt-1 block text-[10px] text-slate-500">{tr("Active:")} {member.paidFrom || tr("start not set")} – {member.paidThrough || tr("end not set")}{member.membershipType === 'gold' ? tr(" · Hot Stone add-on {value0} this month", { value0: member.freeHotStoneAvailable ? 'available' : 'used' }) : ''}</span></>}</td>
                               <td className="px-4 py-3 text-right font-semibold tabular-nums text-slate-800">{member.pointsBalance.toLocaleString(locale)} {tr("pts")}{member.membershipType === 'platinum' && <span className="mt-1 block text-[10px] font-normal text-slate-500">{member.prepaidHoursBalance.toFixed(2)} {tr("hrs shared")}</span>}</td>
                               <td className="px-4 py-3 text-right tabular-nums text-slate-600">{member.lifetimePoints.toLocaleString(locale)} {tr("pts")}</td>
                               <td className="space-y-1 px-5 py-3 text-right">
                                 <button type="button" disabled={!loyaltySettings.enabled || member.pointsBalance < loyaltySettings.redemptionPoints || !member.receiptCandidates?.length} onClick={() => { setSelectedLoyaltyMember(member); setLoyaltyRedeemPoints(String(loyaltySettings.redemptionPoints)); setLoyaltyRedeemBookingId(member.receiptCandidates?.[0]?.bookingId || ''); }} className="rounded-lg border border-indigo-200 px-3 py-2 text-[11px] font-semibold text-indigo-800 hover:bg-indigo-50 disabled:cursor-not-allowed disabled:opacity-40">{tr("Redeem points")}</button>
                                 {member.membershipType === 'platinum' && member.isPrimaryContact && <button type="button" disabled={!loyaltySettings.enabled} onClick={() => setSelectedTopUpMember(member)} className="block ml-auto rounded-lg border border-amber-200 px-3 py-2 text-[11px] font-semibold text-amber-900 hover:bg-amber-50 disabled:opacity-40">{tr("Record top-up")}</button>}
                                 {member.membershipType === 'platinum' && !member.isPrimaryContact && <button type="button" disabled={loyaltyActionId === member.email} onClick={() => makePrimaryContact(member)} className="block ml-auto rounded-lg border border-indigo-200 px-3 py-2 text-[11px] font-semibold text-indigo-800 hover:bg-indigo-50 disabled:opacity-40">{tr("Make primary contact")}</button>}
-                                {['gold', 'silver'].includes(member.membershipType) && <button type="button" onClick={() => { setSelectedMembershipPayment(member); setMembershipPaidThrough(member.paidThrough || ''); }} className="block ml-auto rounded-lg border border-emerald-200 px-3 py-2 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-50">{tr("Record payment")}</button>}
+                                {['gold', 'silver'].includes(member.membershipType) && <button type="button" onClick={() => { const start = member.paidFrom || new Date().toISOString().slice(0, 10); setSelectedMembershipPayment(member); setMembershipPaidFrom(start); setMembershipPaidThrough(member.paidThrough || membershipDateAfterMonths(start, member.membershipType === 'gold' ? Number(loyaltySettings.membershipPlans.gold.durationMonths) || 2 : 1)); }} className="block ml-auto rounded-lg border border-emerald-200 px-3 py-2 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-50">{tr("Record payment")}</button>}
                                 {member.membershipType === 'platinum' && member.organization && member.companyContactEmail && <button type="button" disabled={copyingPortalFor === `${member.organization}:portal`} onClick={() => copyCompanyPortalLink(member, 'portal')} className="block ml-auto rounded-lg border border-sky-200 px-3 py-2 text-[11px] font-semibold text-sky-800 hover:bg-sky-50 disabled:opacity-40">{copyingPortalFor === `${member.organization}:portal` ? tr("Copying…") : tr("Copy portal link")}</button>}
                                 {member.membershipType === 'platinum' && member.organization && member.companyContactEmail && <button type="button" disabled={copyingPortalFor === `${member.organization}:join`} onClick={() => copyCompanyPortalLink(member, 'join')} className="block ml-auto rounded-lg border border-sky-200 px-3 py-2 text-[11px] font-semibold text-sky-800 hover:bg-sky-50 disabled:opacity-40">{copyingPortalFor === `${member.organization}:join` ? tr("Copying…") : tr("Copy employee signup link")}</button>}
                                 <button type="button" onClick={() => setMemberPendingRemoval(member)} className="block ml-auto rounded-lg border border-rose-200 px-3 py-2 text-[11px] font-semibold text-rose-700 hover:bg-rose-50">{tr("Remove member")}</button>
@@ -8704,7 +8758,7 @@ function AdminPortal({
                   <div><p className="text-[10px] font-bold uppercase tracking-wider text-indigo-700">{tr("In-clinic reward")}</p><h3 id="redeem-loyalty-title" className="mt-1 text-lg font-bold text-slate-900">{tr("Redeem points")}</h3><p className="mt-1 text-xs text-slate-500">{selectedLoyaltyMember.name} · {selectedLoyaltyMember.email}</p></div>
                   <button type="button" onClick={() => setSelectedLoyaltyMember(null)} aria-label={tr("Close redemption dialog")} className="rounded-lg p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700"><X className="h-4 w-4" /></button>
                 </div>
-                <p className="rounded-xl bg-indigo-50 p-3 text-xs leading-5 text-indigo-900">{tr("Available:")} <strong>{selectedLoyaltyMember.pointsBalance.toLocaleString(locale)} {tr("points")}</strong>{tr(". Every")} {loyaltySettings.redemptionPoints.toLocaleString(locale)} {tr("points gives $")}{Number(loyaltySettings.redemptionValue).toFixed(2)} {tr("off. Choose the paid booking below; the discount will be linked to its receipt number when staff issue the receipt.")}</p>
+                <p className="rounded-xl bg-indigo-50 p-3 text-xs leading-5 text-indigo-900">{tr("Available:")} <strong>{selectedLoyaltyMember.pointsBalance.toLocaleString(locale)} {tr("points")}</strong>{tr(". Every")} {loyaltySettings.redemptionPoints.toLocaleString(locale)} {tr("points gives")} {Number(loyaltySettings.redemptionDiscountPercent)}% {tr("off the eligible pre-tax amount. Choose a fully paid booking; the discount will appear on its receipt.")}</p>
                 <label className="block text-xs font-semibold text-slate-600">{tr("Points to redeem")}<input type="number" min={loyaltySettings.redemptionPoints} max={selectedLoyaltyMember.pointsBalance} step={loyaltySettings.redemptionPoints} required value={loyaltyRedeemPoints} onChange={(event) => setLoyaltyRedeemPoints(event.target.value)} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm text-slate-900" />
                 </label>
                 <label className="block text-xs font-semibold text-slate-600">{tr("Paid booking / receipt to apply the discount to")}<select required value={loyaltyRedeemBookingId} onChange={(event) => setLoyaltyRedeemBookingId(event.target.value)} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm text-slate-900">
@@ -8713,7 +8767,7 @@ function AdminPortal({
                     ))}
                   </select>
                 </label>
-                <div className="flex items-center justify-between rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 text-xs"><span className="text-slate-600">{tr("Discount to apply")}</span><strong className="text-lg text-indigo-900">${((Number(loyaltyRedeemPoints) / loyaltySettings.redemptionPoints) * loyaltySettings.redemptionValue || 0).toFixed(2)}</strong></div>
+                <div className="flex items-center justify-between rounded-lg border border-slate-100 bg-slate-50 px-3 py-2 text-xs"><span className="text-slate-600">{tr("Receipt discount")}</span><strong className="text-lg text-indigo-900">{((Number(loyaltyRedeemPoints) / loyaltySettings.redemptionPoints) * Number(loyaltySettings.redemptionDiscountPercent) || 0).toFixed(1)}%</strong></div>
                 <div className="flex justify-end gap-2 pt-1"><button type="button" onClick={() => setSelectedLoyaltyMember(null)} className="rounded-lg border border-slate-200 px-4 py-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-50">{tr("Cancel")}</button><button type="submit" disabled={!!loyaltyActionId || !loyaltyRedeemBookingId || !Number.isInteger(Number(loyaltyRedeemPoints)) || Number(loyaltyRedeemPoints) < loyaltySettings.redemptionPoints || Number(loyaltyRedeemPoints) > selectedLoyaltyMember.pointsBalance || Number(loyaltyRedeemPoints) % loyaltySettings.redemptionPoints !== 0} className="rounded-lg bg-indigo-950 px-4 py-2.5 text-xs font-semibold text-white hover:bg-indigo-800 disabled:opacity-50">{loyaltyActionId ? tr("Recording…") : tr("Confirm redemption")}</button></div>
               </form>
             </div>
@@ -8725,10 +8779,12 @@ function AdminPortal({
                   <div><p className="text-[10px] font-bold uppercase tracking-wider text-emerald-700">{tr("External payment record")}</p><h3 id="membership-payment-title" className="mt-1 text-lg font-bold text-slate-900">{tr("Record membership payment")}</h3><p className="mt-1 text-xs text-slate-500">{selectedMembershipPayment.membershipType === 'silver' ? selectedMembershipPayment.organization : selectedMembershipPayment.email}</p></div>
                   <button type="button" onClick={() => setSelectedMembershipPayment(null)} aria-label={tr("Close payment dialog")} className="rounded-lg p-2 text-slate-400 hover:bg-slate-100"><X className="h-4 w-4" /></button>
                 </div>
-                <p className="rounded-xl bg-emerald-50 p-3 text-xs leading-5 text-emerald-900">{tr("Record the date through which the payment was received.")} {selectedMembershipPayment.membershipType === 'silver' ? tr("This updates all employees onboarded under this corporate account and emails each one.") : tr("This activates the member discount and emails a payment confirmation.")}</p>
-                <label className="block text-xs font-semibold text-slate-600">{tr("Paid through")}<input type="date" required value={membershipPaidThrough} onChange={(event) => setMembershipPaidThrough(event.target.value)} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm text-slate-900" />
+                <p className="rounded-xl bg-emerald-50 p-3 text-xs leading-5 text-emerald-900">{tr("Record the paid membership period. Gold requests are activated only after the clinic confirms payment; the dates control when its discount is active.")} {selectedMembershipPayment.membershipType === 'silver' ? tr("This updates all employees onboarded under this corporate account and emails each one.") : tr("This activates the member discount and emails a payment confirmation.")}</p>
+                <label className="block text-xs font-semibold text-slate-600">{tr("Start date")}<input type="date" required value={membershipPaidFrom} onChange={(event) => { setMembershipPaidFrom(event.target.value); setMembershipPaidThrough(membershipDateAfterMonths(event.target.value, selectedMembershipPayment.membershipType === 'gold' ? Number(loyaltySettings.membershipPlans.gold.durationMonths) || 2 : 1)); }} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm text-slate-900" />
                 </label>
-                <div className="flex justify-end gap-2 pt-1"><button type="button" onClick={() => setSelectedMembershipPayment(null)} className="rounded-lg border border-slate-200 px-4 py-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-50">{tr("Cancel")}</button><button type="submit" disabled={!!loyaltyActionId || !membershipPaidThrough} className="rounded-lg bg-emerald-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50">{loyaltyActionId ? tr("Recording…") : tr("Record payment & notify")}</button></div>
+                <label className="block text-xs font-semibold text-slate-600">{tr("End date")}<input type="date" required value={membershipPaidThrough} onChange={(event) => setMembershipPaidThrough(event.target.value)} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm text-slate-900" />
+                </label>
+                <div className="flex justify-end gap-2 pt-1"><button type="button" onClick={() => setSelectedMembershipPayment(null)} className="rounded-lg border border-slate-200 px-4 py-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-50">{tr("Cancel")}</button><button type="submit" disabled={!!loyaltyActionId || !membershipPaidFrom || !membershipPaidThrough || membershipPaidFrom > membershipPaidThrough} className="rounded-lg bg-emerald-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50">{loyaltyActionId ? tr("Recording…") : tr("Record payment & notify")}</button></div>
               </form>
             </div>
           )}
@@ -9636,6 +9692,10 @@ function AdminPortal({
                 const booking = issuedReceipt?.booking || selectedCalendarEvent.booking;
                 const paidInFull = booking && (Number(booking.total) > 0 || Boolean(booking.receiptNumber) || Number(booking.manualBookingDiscount) > 0) && Number(booking.paidAmount) + 0.005 >= Number(booking.total);
                 const needsDetails = booking?.autoLinked && !booking.receiptNumber && (!booking.email || (!(Number(booking.total) > 0) && !(Number(booking.manualBookingDiscount) > 0)));
+                const goldMembershipRequested = Boolean(
+                  booking?.intakeNotes?.includes('Gold membership requested;') ||
+                  selectedCalendarEvent.booking?.intakeNotes?.includes('Gold membership requested;'),
+                );
                 return booking ? (
                   <>
                     {(booking.email || booking.phone) && booking.customerType === 'returning' && (
@@ -9644,13 +9704,19 @@ function AdminPortal({
                     <div className="flex flex-wrap gap-2">
                       <button type="button" disabled={Boolean(cancellingBookingId)} onClick={() => openBookingEditor(booking)} className="rounded-lg border border-emerald-300 px-3 py-2 text-xs font-bold text-emerald-900 disabled:opacity-50">{tr("Edit booking")}</button>
                       <button type="button" onClick={() => bookAgain(booking)} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-emerald-800 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-900"><RotateCcw aria-hidden="true" className="h-4 w-4" />{tr("Book again")}</button>
-                      {dashboardUser.role === 'owner' && <EnrollGold name={booking.customerName || ''} email={(booking.email || '').trim().toLowerCase()} phone={booking.phone || ''} />}
+                      {dashboardUser.role === 'owner' && !goldMembershipRequested && <EnrollGold name={booking.customerName || ''} email={(booking.email || '').trim().toLowerCase()} phone={booking.phone || ''} durationMonths={Number(loyaltySettings.membershipPlans.gold.durationMonths) || 2} />}
                       {['owner', 'branch_manager', 'branch_receptionist'].includes(dashboardUser.role) && !['Cancelled', 'Completed', 'No Show'].includes(booking.status) && (
                         <button type="button" disabled={Boolean(cancellingBookingId)} onClick={() => cancelCalendarAppointment(booking)} className="rounded-lg border border-rose-300 px-3 py-2 text-xs font-bold text-rose-800 hover:bg-rose-50 disabled:opacity-50">{tr(cancellingBookingId === booking.id ? "Cancelling..." : "Cancel appointment")}</button>
                       )}
                     </div>
                     {booking.autoLinked && (
                       <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950">{tr("This appointment was booked directly on the calendar and was automatically linked to a new booking record.")}{needsDetails ? tr("Add the missing details below to enable receipt issuing.") : ''}
+                      </div>
+                    )}
+                    {dashboardUser.role === 'owner' && goldMembershipRequested && (
+                      <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950">
+                        <strong>{tr("Gold program requested · pending activation")}</strong>
+                        <p className="mt-1">{tr("No payment was collected during booking. Review this customer in Rewards to record payment and manage the Gold start and end dates.")}</p>
                       </div>
                     )}
                     <div className="grid gap-3 sm:grid-cols-2">
