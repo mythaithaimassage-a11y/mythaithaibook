@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Award, CalendarCheck, ChevronDown, DollarSign, Megaphone, Package, Star, UserRound } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Award, CalendarCheck, ChevronDown, DollarSign, Maximize2, Megaphone, Package, Star, UserRound, X } from 'lucide-react';
 import CustomerVisits, { type Visit } from './CustomerVisits';
 import { useTranslation } from './localization';
 
@@ -21,6 +21,14 @@ export default function CustomerSnapshot({ customerName, email, phone, onPrintRe
   const [data, setData] = useState<Snapshot | null>(null);
   const [failed, setFailed] = useState(false);
   const [open, setOpen] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const dialog = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const element = dialog.current;
+    if (expanded) element?.showModal();
+    return () => element?.close();
+  }, [expanded]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -48,22 +56,37 @@ export default function CustomerSnapshot({ customerName, email, phone, onPrintRe
     { icon: Star, label: tr('Review'), value: engagement?.reviewRequestedAt ? `${tr('Requested')} ${shortDate(engagement.reviewRequestedAt)}` : tr('Not requested'), tone: 'text-yellow-700 bg-yellow-100' },
   ] : [];
 
+  const tileGrid = (columns: string) => (
+    <div className={`grid gap-2 ${columns}`}>
+      {tiles.map(({ icon: Icon, label, value, tone }) => (
+        <div key={label} className="flex items-center gap-2 rounded-lg bg-white px-2.5 py-2 shadow-sm ring-1 ring-slate-100">
+          <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${tone}`}><Icon aria-hidden="true" className="h-4 w-4" /></span>
+          <span className="min-w-0"><span className="block text-[10px] font-bold uppercase tracking-wide text-slate-400">{label}</span><span className="block break-words text-xs font-bold leading-4 text-slate-800">{value}</span></span>
+        </div>
+      ))}
+    </div>
+  );
+
   return (
     <section aria-label={tr('Returning customer')} className="rounded-xl border border-sky-200 bg-sky-50/60 p-3">
       {!data && !failed && <p role="status" className="text-xs text-slate-500">{tr('Loading visits...')}</p>}
       {failed && <p className="text-xs text-slate-500">{tr('Unable to load visit history.')}</p>}
-      {data && <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        {tiles.map(({ icon: Icon, label, value, tone }) => (
-          <div key={label} className="flex items-center gap-2 rounded-lg bg-white px-2.5 py-2 shadow-sm ring-1 ring-slate-100">
-            <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${tone}`}><Icon aria-hidden="true" className="h-4 w-4" /></span>
-            <span className="min-w-0"><span className="block text-[10px] font-bold uppercase tracking-wide text-slate-400">{label}</span><span className="block truncate text-xs font-bold text-slate-800" title={value}>{value}</span></span>
-          </div>
-        ))}
-      </div>}
+      {data && tileGrid('grid-cols-2 sm:grid-cols-4')}
+      <button type="button" onClick={() => setExpanded(true)} className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-sky-700 px-3 py-2 text-xs font-bold text-white hover:bg-sky-800"><Maximize2 aria-hidden="true" className="h-4 w-4" />{tr('Open full customer dashboard')}</button>
       <button type="button" aria-expanded={open} onClick={() => setOpen((value) => !value)} className="mt-3 flex w-full items-center justify-between rounded-lg border border-sky-700 bg-white px-3 py-2 text-xs font-bold text-sky-900 hover:bg-sky-50">
         <span>{tr('Receipt summary & visit history')}</span><ChevronDown aria-hidden="true" className={`h-4 w-4 transition ${open ? 'rotate-180' : ''}`} />
       </button>
       {open && <div className="mt-3"><CustomerVisits customerName={customerName} email={email} phone={phone} onPrintReceipt={onPrintReceipt} onBookAgain={onBookAgain} /></div>}
+      {expanded && <dialog ref={dialog} onClose={() => setExpanded(false)} onClick={(event) => { if (event.target === event.currentTarget) setExpanded(false); }} className="m-auto w-[calc(100%_-_2rem)] max-w-5xl rounded-2xl bg-white p-0 shadow-2xl backdrop:bg-slate-950/60">
+        <div className="flex items-center justify-between bg-gradient-to-r from-slate-950 to-emerald-900 px-5 py-4 text-white">
+          <div><p className="text-[10px] font-bold uppercase tracking-[0.16em] text-emerald-200">{tr('Returning customer')}</p><h2 className="text-lg font-bold">{customerName || email}</h2></div>
+          <button type="button" aria-label={tr('Close')} onClick={() => setExpanded(false)} className="rounded-lg p-2 hover:bg-white/10"><X className="h-5 w-5" /></button>
+        </div>
+        <div className="max-h-[80vh] space-y-4 overflow-y-auto p-5">
+          {data && tileGrid('grid-cols-2 md:grid-cols-4')}
+          <CustomerVisits customerName={customerName} email={email} phone={phone} onPrintReceipt={onPrintReceipt} onBookAgain={onBookAgain} />
+        </div>
+      </dialog>}
     </section>
   );
 }

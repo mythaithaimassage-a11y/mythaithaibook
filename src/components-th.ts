@@ -573,4 +573,5 @@ export const componentThai: Record<string, string> = {
   'End date': 'วันสิ้นสุด',
   'Manage registered therapists and their credentials. Weekly branches and hours are set under Schedule & time off. Changes sync to the booking portal and the therapist portal.': 'จัดการรายชื่อนักบำบัดและข้อมูลประจำตัว สาขาและเวลาทำงานรายสัปดาห์ตั้งค่าได้ที่ตารางงานและวันหยุด การเปลี่ยนแปลงจะซิงก์กับพอร์ทัลจองและพอร์ทัลนักบำบัด',
   'Staff and weekly schedule saved. This syncs to the booking portal and therapist portal immediately.': 'บันทึกพนักงานและตารางรายสัปดาห์แล้ว ซิงก์กับพอร์ทัลจองและพอร์ทัลนักบำบัดทันที',
+  'Open full customer dashboard': 'เปิดแดชบอร์ดลูกค้าแบบเต็ม',
 };
