@@ -656,6 +656,10 @@ function TherapistDonutCard({ title, subtitle, segments, centerValue, centerLabe
 
 export default function App() {
   const [entry] = useState(() => portalEntry(typeof window === 'undefined' ? '/' : window.location.pathname));
+  const [cardToken] = useState(() => {
+    if (typeof window === 'undefined') return '';
+    return /^\/card\/([A-Za-z0-9_-]{43})\/?$/.exec(window.location.pathname)?.[1] || '';
+  });
   const [companyPortalToken] = useState(() => {
     if (typeof window === 'undefined') return '';
     return new URLSearchParams(window.location.search).get('companyToken') || '';
@@ -777,6 +781,10 @@ export default function App() {
 
   if (companyJoinToken) {
     return <CompanyJoinPortal token={companyJoinToken} />;
+  }
+
+  if (cardToken) {
+    return <GoldCardPortal token={cardToken} />;
   }
 
   return (
@@ -2477,6 +2485,304 @@ function AdminGate({ children }) {
       </form>
     </div>
   );
+}
+
+function GoldCardPortal({ token }) {
+  const [cardData, setCardData] = useState(null);
+  const [form, setForm] = useState({ name: '', email: '', phone: '', paidFrom: '', paidThrough: '' });
+  const [isLoading, setIsLoading] = useState(true);
+  const [isSaving, setIsSaving] = useState(false);
+  const [isMarkingLost, setIsMarkingLost] = useState(false);
+  const [confirmLost, setConfirmLost] = useState(false);
+  const [staffDashboard, setStaffDashboard] = useState(null);
+  const [staffRewardsError, setStaffRewardsError] = useState('');
+  const [isLoadingStaffRewards, setIsLoadingStaffRewards] = useState(false);
+  const [staffRewardsRefresh, setStaffRewardsRefresh] = useState(0);
+  const [awardingBookingId, setAwardingBookingId] = useState('');
+  const [isRedeeming, setIsRedeeming] = useState(false);
+  const [redeemBookingId, setRedeemBookingId] = useState('');
+  const [redeemPoints, setRedeemPoints] = useState('');
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+
+  const loadCard = async () => {
+    const response = await fetch(`/api/booking?view=loyalty-card&token=${encodeURIComponent(token)}`, { cache: 'no-store' });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.message || `Server returned status ${response.status}`);
+    return data;
+  };
+
+  useEffect(() => {
+    let active = true;
+    setIsLoading(true);
+    loadCard()
+      .then((data) => { if (active) setCardData(data); })
+      .catch((requestError) => { if (active) setError(requestError.message || 'Unable to load this loyalty card.'); })
+      .finally(() => { if (active) setIsLoading(false); });
+    return () => { active = false; };
+  }, [token]);
+
+  const onboardMember = async (event) => {
+    event.preventDefault();
+    setIsSaving(true);
+    setError('');
+    setNotice('');
+    try {
+      const response = await fetch('/api/booking?view=loyalty-member', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...form, membershipType: 'gold', goldCardToken: token }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message || 'Unable to link this Gold card.');
+      setNotice(`Card linked to ${result.member.name}. Gold benefits are active only when valid paid dates are recorded.`);
+      setCardData(await loadCard());
+    } catch (requestError) {
+      setError(requestError.message || 'Unable to link this Gold card.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const markCardLost = async () => {
+    setIsMarkingLost(true);
+    setError('');
+    setNotice('');
+    try {
+      const response = await fetch('/api/booking?view=loyalty-gold-card-lost', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message || 'Unable to mark this card lost.');
+      setNotice('Card marked lost. The member’s points remain on their profile; scan a new unassigned card to replace it.');
+      setCardData(await loadCard());
+      setConfirmLost(false);
+    } catch (requestError) {
+      setError(requestError.message || 'Unable to mark this card lost.');
+    } finally {
+      setIsMarkingLost(false);
+    }
+  };
+
+  const card = cardData?.card;
+  const rewards = cardData?.rewards;
+  const member = cardData?.member;
+  const membership = cardData?.membership;
+  const staffAccess = cardData?.access === 'staff';
+  const memberEmail = member?.email || '';
+  const staffMember = staffDashboard?.members?.find((item) => item.email === memberEmail);
+  const eligibleVisits = (staffDashboard?.eligibleBookings || []).filter((item) => item.email === memberEmail);
+  const redeemableBookings = staffMember?.receiptCandidates || [];
+
+  useEffect(() => {
+    if (!staffAccess || card?.status !== 'active' || !memberEmail) {
+      setStaffDashboard(null);
+      setStaffRewardsError('');
+      return undefined;
+    }
+    let active = true;
+    setIsLoadingStaffRewards(true);
+    setStaffRewardsError('');
+    fetch('/api/booking?view=loyalty-dashboard', { cache: 'no-store' })
+      .then(async (response) => {
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.message || `Server returned status ${response.status}`);
+        if (active) setStaffDashboard(data);
+      })
+      .catch((requestError) => {
+        if (active) setStaffRewardsError(requestError.message || 'Unable to load member rewards actions.');
+      })
+      .finally(() => { if (active) setIsLoadingStaffRewards(false); });
+    return () => { active = false; };
+  }, [staffAccess, card?.status, memberEmail, staffRewardsRefresh]);
+
+  useEffect(() => {
+    if (redeemableBookings.length && !redeemableBookings.some((booking) => booking.bookingId === redeemBookingId)) {
+      setRedeemBookingId(redeemableBookings[0].bookingId);
+    }
+  }, [redeemableBookings, redeemBookingId]);
+
+  const awardVisit = async (booking) => {
+    setAwardingBookingId(booking.id);
+    setError('');
+    setStaffRewardsError('');
+    try {
+      const response = await fetch('/api/booking?view=loyalty-award', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bookingId: booking.id }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message || 'Unable to record this visit.');
+      setNotice(result.points
+        ? `${result.points.toLocaleString()} points awarded for ${booking.serviceName}.`
+        : 'Visit recorded; no Standard points were due.');
+      setCardData(await loadCard());
+      setStaffRewardsRefresh((current) => current + 1);
+    } catch (requestError) {
+      setError(requestError.message || 'Unable to record this visit.');
+    } finally {
+      setAwardingBookingId('');
+    }
+  };
+
+  const redeemMemberPoints = async (event) => {
+    event.preventDefault();
+    if (!memberEmail) return;
+    setIsRedeeming(true);
+    setError('');
+    setStaffRewardsError('');
+    try {
+      const response = await fetch('/api/booking?view=loyalty-redeem', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: memberEmail, bookingId: redeemBookingId, points: Number(redeemPoints) }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message || 'Unable to redeem points.');
+      setNotice(`${result.redeemedPoints.toLocaleString()} points redeemed for $${Number(result.rewardValue).toFixed(2)} off.`);
+      setRedeemPoints('');
+      setCardData(await loadCard());
+      setStaffRewardsRefresh((current) => current + 1);
+    } catch (requestError) {
+      setError(requestError.message || 'Unable to redeem points.');
+    } finally {
+      setIsRedeeming(false);
+    }
+  };
+
+  return (
+    <main className="min-h-screen bg-slate-50 px-4 py-8 text-slate-900 sm:py-12">
+      <section className="mx-auto max-w-xl overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-xl shadow-slate-900/5">
+        <header className="bg-gradient-to-br from-amber-900 via-amber-800 to-orange-700 px-6 py-7 text-white sm:px-8">
+          <p className="text-xs font-bold uppercase tracking-[0.18em] text-amber-100">MY THAI THAI Rewards</p>
+          <h1 className="mt-2 text-2xl font-bold">{trCardTitle(card?.status, staffAccess)}</h1>
+          {card?.cardId && <p className="mt-2 font-mono text-sm text-amber-100">{card.cardId}</p>}
+        </header>
+        <div className="space-y-5 p-5 sm:p-8">
+          {isLoading && <p role="status" className="text-sm text-slate-500">Checking card…</p>}
+          {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{error}</p>}
+          {notice && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">{notice}</p>}
+
+          {!isLoading && card?.status === 'unassigned' && staffAccess && (
+            <form onSubmit={onboardMember} className="space-y-4">
+              <p className="text-sm leading-6 text-slate-600">Link this card to a new or existing Gold member. Use their existing email to keep their points together. Leave paid dates blank to keep benefits inactive until payment is recorded.</p>
+              <label className="block text-xs font-semibold text-slate-700">Member name<input required maxLength={120} value={form.name} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))} className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-sm" /></label>
+              <label className="block text-xs font-semibold text-slate-700">Email<input required type="email" maxLength={254} value={form.email} onChange={(event) => setForm((current) => ({ ...current, email: event.target.value }))} className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-sm" /></label>
+              <label className="block text-xs font-semibold text-slate-700">Phone (optional)<input type="tel" maxLength={50} value={form.phone} onChange={(event) => setForm((current) => ({ ...current, phone: event.target.value }))} className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-sm" /></label>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="block text-xs font-semibold text-slate-700">Paid from<input type="date" value={form.paidFrom} onChange={(event) => setForm((current) => ({ ...current, paidFrom: event.target.value }))} className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-sm" /></label>
+                <label className="block text-xs font-semibold text-slate-700">Paid through<input type="date" value={form.paidThrough} onChange={(event) => setForm((current) => ({ ...current, paidThrough: event.target.value }))} className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-sm" /></label>
+              </div>
+              <button type="submit" disabled={isSaving} className="min-h-12 w-full rounded-xl bg-amber-800 px-4 py-3 text-sm font-bold text-white hover:bg-amber-900 disabled:opacity-50">{isSaving ? 'Linking card…' : 'Link card to Gold member'}</button>
+            </form>
+          )}
+
+          {!isLoading && card?.status === 'active' && (
+            <div className="space-y-5">
+              <div className="rounded-2xl bg-indigo-50 p-5">
+                <p className="text-xs font-semibold uppercase tracking-wide text-indigo-700">Standard Rewards points</p>
+                <p className="mt-1 text-4xl font-extrabold tabular-nums text-indigo-950">{(rewards?.pointsBalance || 0).toLocaleString()}</p>
+                <p className="mt-2 text-sm text-indigo-900">{(rewards?.pointsPerSession || 100).toLocaleString()} points per 60-minute visit · {(rewards?.redemptionPoints || 1000).toLocaleString()} points = {rewards?.redemptionDiscountPercent || 5}% off</p>
+              </div>
+              <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4">
+                <p className="font-semibold text-amber-950">{membership?.active ? `Gold active · ${membership.discountPercent}% off` : 'Gold benefits are inactive'}</p>
+                {membership?.paidThrough && <p className="mt-1 text-sm text-amber-900">Paid through {membership.paidThrough}</p>}
+              </div>
+              {staffAccess && member && (
+                <div className="rounded-2xl border border-slate-200 p-4 text-sm">
+                  <p className="font-semibold">{member.name}</p>
+                  <p className="mt-1 text-slate-600">{member.email}{member.phone ? ` · ${member.phone}` : ''}</p>
+                  <button type="button" onClick={() => setConfirmLost(true)} className="mt-4 rounded-lg border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50">Mark card lost</button>
+                  {confirmLost && <div className="mt-3 rounded-lg bg-rose-50 p-3 text-xs text-rose-900">
+                    <p>Mark {card.cardId} lost? The member’s points stay on their profile.</p>
+                    <div className="mt-2 flex gap-2"><button type="button" disabled={isMarkingLost} onClick={markCardLost} className="rounded-lg bg-rose-700 px-3 py-2 font-semibold text-white disabled:opacity-50">{isMarkingLost ? 'Saving…' : 'Confirm lost'}</button><button type="button" onClick={() => setConfirmLost(false)} className="rounded-lg border border-rose-200 px-3 py-2 font-semibold">Cancel</button></div>
+                  </div>}
+                </div>
+              )}
+              {staffAccess && member && (
+                <>
+                  {staffRewardsError && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{staffRewardsError}</p>}
+                  <section className="rounded-2xl border border-emerald-200 bg-emerald-50/60 p-4">
+                    <h2 className="text-sm font-bold text-emerald-950">Confirm completed visits</h2>
+                    <p className="mt-1 text-xs text-emerald-900">Paid, completed visits earn points by session length. The booking is checked before points are added.</p>
+                    {isLoadingStaffRewards ? <p role="status" className="mt-3 text-xs text-slate-500">Loading eligible visits…</p> : eligibleVisits.length ? (
+                      <ul className="mt-3 space-y-2">
+                        {eligibleVisits.map((visit) => (
+                          <li key={visit.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-100 bg-white p-3">
+                            <div className="min-w-0">
+                              <p className="truncate text-xs font-semibold text-slate-800">{visit.serviceName}</p>
+                              <p className="mt-0.5 text-[11px] text-slate-500">{visit.date} · {visit.points.toLocaleString()} points</p>
+                            </div>
+                            <button type="button" disabled={Boolean(awardingBookingId)} onClick={() => awardVisit(visit)} className="min-h-10 rounded-lg bg-emerald-800 px-3 py-2 text-xs font-bold text-white disabled:opacity-50">
+                              {awardingBookingId === visit.id ? 'Saving…' : visit.points ? 'Add points' : 'Record visit'}
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    ) : <p className="mt-3 text-xs text-slate-500">No completed paid visits are ready to confirm.</p>}
+                  </section>
+                  <form onSubmit={redeemMemberPoints} className="space-y-3 rounded-2xl border border-indigo-200 bg-indigo-50/60 p-4">
+                    <h2 className="text-sm font-bold text-indigo-950">Redeem Standard Rewards</h2>
+                    <p className="text-xs text-indigo-900">{(rewards?.redemptionPoints || 1000).toLocaleString()} points = {rewards?.redemptionDiscountPercent || 5}% off the eligible pre-tax receipt.</p>
+                    <label className="block text-xs font-semibold text-slate-700">Paid booking before receipt is issued
+                      <select required value={redeemBookingId} onChange={(event) => setRedeemBookingId(event.target.value)} className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-3 text-sm">
+                        <option value="">Select a booking</option>
+                        {redeemableBookings.map((booking) => <option key={booking.bookingId} value={booking.bookingId}>{booking.date} · {booking.serviceName} · ${Number(booking.total).toFixed(2)}</option>)}
+                      </select>
+                    </label>
+                    <div className="flex flex-wrap items-end gap-3">
+                      <label className="min-w-32 flex-1 text-xs font-semibold text-slate-700">Points to redeem
+                        <input type="number" min={rewards?.redemptionPoints || 1000} max={rewards?.pointsBalance || 0} step={rewards?.redemptionPoints || 1000} required value={redeemPoints} onChange={(event) => setRedeemPoints(event.target.value)} className="mt-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-3 text-sm" />
+                      </label>
+                      <button type="submit" disabled={isRedeeming || !redeemBookingId || !redeemableBookings.length} className="min-h-11 rounded-xl bg-indigo-800 px-4 py-3 text-xs font-bold text-white hover:bg-indigo-900 disabled:opacity-50">{isRedeeming ? 'Redeeming…' : 'Redeem points'}</button>
+                    </div>
+                    {!redeemableBookings.length && <p className="text-xs text-slate-500">No paid, unreceipted booking is available for redemption.</p>}
+                  </form>
+                </>
+              )}
+              {staffAccess && card?.status === 'lost' && member && (
+                <div className="rounded-2xl border border-slate-200 p-4 text-sm">
+                  <p className="font-semibold">{member.name}</p>
+                  <p className="mt-1 text-slate-600">{member.email}{member.phone ? ` · ${member.phone}` : ''}</p>
+                  <p className="mt-2 text-indigo-900">{(rewards?.pointsBalance || 0).toLocaleString()} points remain on this member profile.</p>
+                </div>
+              )}
+              {!staffAccess && <a href="/" className="block min-h-12 rounded-xl bg-emerald-900 px-4 py-3 text-center text-sm font-bold text-white hover:bg-emerald-800">Book your next session</a>}
+            </div>
+          )}
+
+          {!isLoading && card?.status === 'unassigned' && !staffAccess && (
+            <div className="space-y-3 text-center">
+              <p className="text-sm text-slate-600">This card has not been linked yet. Please ask reception to activate it.</p>
+              <a href="/" className="inline-flex min-h-11 items-center rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700">Book a session</a>
+            </div>
+          )}
+
+          {!isLoading && card?.status === 'lost' && (
+            <p className="rounded-xl bg-slate-100 px-4 py-3 text-sm text-slate-700">{staffAccess ? 'This card is marked lost. The member’s points remain linked to their email; scan a new unassigned card to replace it.' : 'This card has been deactivated. Please ask reception for help.'}</p>
+          )}
+
+          {!isLoading && !staffAccess && card?.status === 'active' && (
+            <p className="text-center text-[11px] leading-5 text-slate-500">This page is read-only. Staff confirms visits and records rewards in the clinic.</p>
+          )}
+
+          {!staffAccess && <>
+            <p className="text-center text-[11px] leading-5 text-slate-400">Your card link is private. Anyone who scans this card can see its rewards balance.</p>
+            <p className="text-center text-xs text-slate-500">Staff: <a href="/owner" className="font-semibold text-emerald-800 underline">sign in to the owner dashboard</a> on this device, then scan again.</p>
+          </>}
+        </div>
+      </section>
+    </main>
+  );
+}
+
+function trCardTitle(status, staffAccess) {
+  if (status === 'unassigned') return staffAccess ? 'Activate Gold card' : 'Gold card';
+  if (status === 'lost') return 'Lost Gold card';
+  return status === 'active' ? (staffAccess ? 'Gold member profile' : 'Your rewards') : 'Gold card';
 }
 
 function CustomerPortal({ branches, services, therapists, sheetsWebhookUrl, onNewBooking, staffBooking = false }) {
@@ -4649,6 +4955,13 @@ function AdminPortal({
   const [googleAdsCampaignSearch, setGoogleAdsCampaignSearch] = useState('');
   const [googleAdsCampaignStatus, setGoogleAdsCampaignStatus] = useState('all');
   const [googleAdsCampaignSort, setGoogleAdsCampaignSort] = useState('impressions');
+  const [unclaimedGoldCards, setUnclaimedGoldCards] = useState([]);
+  const [goldCardExportCards, setGoldCardExportCards] = useState([]);
+  const [goldCardCount, setGoldCardCount] = useState('500');
+  const [isLoadingGoldCards, setIsLoadingGoldCards] = useState(false);
+  const [isGeneratingGoldCards, setIsGeneratingGoldCards] = useState(false);
+  const [goldCardsError, setGoldCardsError] = useState('');
+  const [goldCardsNotice, setGoldCardsNotice] = useState('');
   const [loyaltyDashboard, setLoyaltyDashboard] = useState(null);
   const [loyaltySettings, setLoyaltySettings] = useState({
     enabled: true,
@@ -5044,6 +5357,79 @@ function AdminPortal({
     }
   };
 
+  const downloadGoldCardsCsv = (cards, filename) => {
+    if (!cards.length) {
+      setGoldCardsError('There are no unassigned Gold cards to export.');
+      return;
+    }
+    const rows = cards.map((card) => ({
+      Card_ID: card.cardId,
+      Card_URL: `${window.location.origin}/card/${encodeURIComponent(card.token)}`,
+    }));
+    const csv = XLSX.utils.sheet_to_csv(XLSX.utils.json_to_sheet(rows));
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    link.click();
+    URL.revokeObjectURL(url);
+    setGoldCardsError('');
+  };
+
+  const loadUnclaimedGoldCards = async () => {
+    setIsLoadingGoldCards(true);
+    setGoldCardsError('');
+    try {
+      const response = await fetch('/api/booking?view=loyalty-gold-cards', { cache: 'no-store' });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || `Server returned status ${response.status}`);
+      setUnclaimedGoldCards(data.cards || []);
+    } catch (error) {
+      setGoldCardsError(error.message || 'Unable to load unassigned Gold cards.');
+    } finally {
+      setIsLoadingGoldCards(false);
+    }
+  };
+
+  const downloadUnclaimedGoldCards = async () => {
+    setIsLoadingGoldCards(true);
+    setGoldCardsError('');
+    try {
+      const response = await fetch('/api/booking?view=loyalty-gold-cards', { cache: 'no-store' });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || `Server returned status ${response.status}`);
+      setUnclaimedGoldCards(data.cards || []);
+      downloadGoldCardsCsv(data.cards || [], 'gold-card-links-unassigned.csv');
+    } catch (error) {
+      setGoldCardsError(error.message || 'Unable to download unassigned Gold cards.');
+    } finally {
+      setIsLoadingGoldCards(false);
+    }
+  };
+
+  const generateGoldCards = async (event) => {
+    event.preventDefault();
+    setIsGeneratingGoldCards(true);
+    setGoldCardsError('');
+    setGoldCardsNotice('');
+    try {
+      const response = await fetch('/api/booking?view=loyalty-gold-cards', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ count: Number(goldCardCount) }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || `Server returned status ${response.status}`);
+      setGoldCardExportCards(data.cards || []);
+      setUnclaimedGoldCards((current) => [...current, ...(data.cards || [])]);
+      setGoldCardsNotice(`${data.cards.length} unique Gold cards saved. Download the CSV and map Card_URL in Canva Bulk Create.`);
+    } catch (error) {
+      setGoldCardsError(error.message || 'Unable to generate Gold cards.');
+    } finally {
+      setIsGeneratingGoldCards(false);
+    }
+  };
+
   const loadLoyaltyDashboard = async () => {
     setIsLoadingLoyalty(true);
     setLoyaltyError('');
@@ -5061,7 +5447,10 @@ function AdminPortal({
   };
 
   useEffect(() => {
-    if (activeTab === 'loyalty') loadLoyaltyDashboard();
+    if (activeTab === 'loyalty') {
+      loadLoyaltyDashboard();
+      loadUnclaimedGoldCards();
+    }
   }, [activeTab]);
 
   const saveLoyaltySettings = async (event) => {
@@ -8631,6 +9020,31 @@ function AdminPortal({
                   <button type="submit" disabled={isSavingLoyalty || isLoadingLoyalty} className="inline-flex items-center gap-2 rounded-lg bg-indigo-950 px-4 py-2.5 text-xs font-semibold text-white hover:bg-indigo-800 disabled:opacity-50">{isSavingLoyalty ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}{tr("Save program settings")}</button>
                 </div>
               </form>
+
+              <section className="space-y-4 rounded-2xl border border-amber-200 bg-amber-50/50 p-5 shadow-sm sm:p-6">
+                <div>
+                  <h3 className="text-base font-semibold text-amber-950">{tr("Gold card QR links")}</h3>
+                  <p className="mt-1 text-xs leading-5 text-slate-600">{tr("Generate from the live owner dashboard. Customers see a read-only rewards balance; signed-in owners can activate cards, view profiles and mark lost cards. Gold benefits require valid paid dates.")}</p>
+                </div>
+                {goldCardsError && <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800">{tr(goldCardsError)}</p>}
+                {goldCardsNotice && <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">{tr(goldCardsNotice)}</p>}
+                <div className="flex flex-wrap items-end gap-3">
+                  <form onSubmit={generateGoldCards} className="flex flex-wrap items-end gap-2">
+                    <label className="text-xs font-semibold text-slate-700">{tr("Cards to generate")}
+                      <input type="number" min="1" max="1000" step="1" required value={goldCardCount} onChange={(event) => setGoldCardCount(event.target.value)} className="mt-1 block w-36 rounded-lg border border-slate-200 px-3 py-2.5 text-sm" />
+                    </label>
+                    <button type="submit" disabled={isGeneratingGoldCards || isLoadingGoldCards} className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-amber-700 px-4 py-2.5 text-xs font-semibold text-white hover:bg-amber-800 disabled:opacity-50">
+                      {isGeneratingGoldCards ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}{tr("Generate cards")}
+                    </button>
+                  </form>
+                  <button type="button" disabled={!goldCardExportCards.length || isGeneratingGoldCards} onClick={() => downloadGoldCardsCsv(goldCardExportCards, 'gold-card-links.csv')} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-amber-300 bg-white px-4 py-2.5 text-xs font-semibold text-amber-950 hover:bg-amber-100 disabled:opacity-50">
+                    <Download className="h-3.5 w-3.5" />{tr("Download latest CSV")} {goldCardExportCards.length ? `(${goldCardExportCards.length})` : ''}
+                  </button>
+                  <button type="button" disabled={isLoadingGoldCards || isGeneratingGoldCards} onClick={downloadUnclaimedGoldCards} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+                    <Download className="h-3.5 w-3.5" />{isLoadingGoldCards ? tr("Loading…") : tr("Download unassigned cards")} ({unclaimedGoldCards.length})
+                  </button>
+                </div>
+              </section>
 
               <form onSubmit={onboardLoyaltyMember} className="space-y-4 rounded-2xl border border-indigo-200 bg-white p-5 shadow-sm sm:p-6">
                 <div><h3 className="text-base font-semibold text-slate-900">{tr("Onboard a member")}</h3><MobileHelp><p className="mt-1 text-xs leading-5 text-slate-500">{tr("Find a recent customer by name, email or phone. For Platinum, use the employee's work email, add the company and ID, then optionally confirm the initial payment and add the configured hours in this same step.")}</p></MobileHelp></div>

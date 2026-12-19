@@ -9,7 +9,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { portalEntry } from '../lib/portal-entry.js';
 
 test('public entry points never expose staff navigation', () => {
-  for (const path of ['/', '', '/public', '/OWNER', '/owner-extra', '/therapist/other']) {
+  for (const path of ['/', '', '/public', '/OWNER', '/owner-extra', '/therapist/other', `/card/${'A'.repeat(43)}`]) {
     assert.deepEqual(portalEntry(path), { mode: 'customer', staffNavigation: false });
   }
   for (const query of ['?manage=1&ref=MTT-test', '?history=1', '?companyToken=test', '?joinToken=test', '?paymentComplete=1', '?view=admin']) {
@@ -36,6 +36,9 @@ test('staff entry points have explicit deployment routes and no-index headers wi
   }
   assert.equal(config.rewrites.find((route) => route.source === '/privacy-policy').destination, '/privacy-policy.html');
   assert.equal(config.rewrites.find((route) => route.source === '/terms-of-service').destination, '/terms-of-service.html');
+  assert.equal(config.rewrites.find((route) => route.source === '/card/:token').destination, '/index.html');
+  assert.ok(config.headers.find((route) => route.source === '/card/:token').headers.some((header) =>
+    header.key === 'Referrer-Policy' && header.value === 'no-referrer'));
 });
 
 test('public navigation is separate while sign-in gates and staff walk-in workflow are retained', async () => {
@@ -47,6 +50,27 @@ test('public navigation is separate while sign-in gates and staff walk-in workfl
   assert.match(app, /<AdminGate>[\s\S]*?<AdminPortal/);
   assert.match(app, /<TherapistPortal \/>/);
   assert.match(app, /onNavigateToBookingPortal=\{\(\) => \{ setStaffBooking\(true\); setViewMode\('customer'\); \}\}/);
+});
+
+test('Gold card CSV uses privacy-limited card pages and owner-only member operations', async () => {
+  const [app, api] = await Promise.all([
+    readFile(new URL('../src/App.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../api/booking.js', import.meta.url), 'utf8'),
+  ]);
+  assert.match(app, /Card_URL: `\$\{window\.location\.origin\}\/card\/\$\{encodeURIComponent\(card\.token\)\}/);
+  assert.match(app, /\\\/card\\\/\(\[A-Za-z0-9_-\]\{43\}\)\\\/\?/);
+  assert.match(app, /if \(cardToken\) \{\s*return <GoldCardPortal token=\{cardToken\} \/>;/);
+  assert.match(api, /LoyaltyGoldCards: process\.env\.BIGQUERY_LOYALTY_GOLD_CARDS_TABLE/);
+  assert.match(api, /crypto\.randomBytes\(32\)\.toString\('base64url'\)/);
+  assert.match(api, /'loyalty-gold-cards', 'google-reviews'/);
+  assert.match(api, /goldCardToken && \(membershipType !== 'gold'/);
+  assert.match(api, /claimLoyaltyGoldCard\(goldCardToken, email, now\)/);
+  assert.match(api, /const staffAccess = dashboardSession\?\.role === 'owner'/);
+  assert.match(api, /\.\.\.\(staffAccess \? \{ member: \{ name: member\[1\]/);
+  assert.match(api, /view === 'loyalty-gold-card-lost'/);
+  assert.match(app, /fetch\('\x2Fapi\x2Fbooking\?view=loyalty-dashboard'/);
+  assert.match(app, /view=loyalty-award/);
+  assert.match(app, /view=loyalty-redeem/);
 });
 
 test('rendered public homepage hides staff tabs and direct staff pages keep authentication screens', async (t) => {

@@ -215,6 +215,7 @@ const LOYALTY_SHEETS = {
   LoyaltyMembers: ['Email', 'Name', 'Phone', 'Enrolled At', 'Updated At', 'Membership Type', 'Organization', 'Paid Through', 'Company ID', 'Company Contact Email', 'Is Primary Contact', 'Paid From'],
   LoyaltyLedger: ['Transaction ID', 'Email', 'Booking ID', 'Type', 'Points', 'Reward Value', 'Description', 'Created At', 'Hours', 'Receipt No.'],
   LoyaltyCompanies: ['Organization', 'Company ID', 'Contact Email', 'Access Token', 'Created At', 'Updated At', 'Join Token'],
+  LoyaltyGoldCards: ['Card ID', 'Token', 'Created At', 'Claimed At', 'Member Email', 'Status'],
 };
 const MARKETING_CONTACT_HEADERS = [
   'Email',
@@ -1253,6 +1254,7 @@ const LOYALTY_TABLE_NAMES = {
   LoyaltyMembers: process.env.BIGQUERY_LOYALTY_MEMBERS_TABLE || 'loyalty_members',
   LoyaltyLedger: process.env.BIGQUERY_LOYALTY_LEDGER_TABLE || 'loyalty_ledger',
   LoyaltyCompanies: process.env.BIGQUERY_LOYALTY_COMPANIES_TABLE || 'loyalty_companies',
+  LoyaltyGoldCards: process.env.BIGQUERY_LOYALTY_GOLD_CARDS_TABLE || 'loyalty_gold_cards',
 };
 // Typed verbatim by the owner before the whole ledger can be wiped.
 const LOYALTY_LEDGER_RESET_PHRASE = 'CLEAR LEDGER';
@@ -1267,6 +1269,7 @@ const LOYALTY_TABLE_COLUMNS = {
     'description', 'created_at', 'hours', 'receipt_no',
   ],
   LoyaltyCompanies: ['organization', 'company_id', 'contact_email', 'access_token', 'created_at', 'updated_at', 'join_token'],
+  LoyaltyGoldCards: ['card_id', 'token', 'created_at', 'claimed_at', 'member_email', 'status'],
 };
 const LOYALTY_ROW_INDEX_COLUMN = 'row_index';
 const LOYALTY_FIRST_DATA_ROW = 2;
@@ -1516,6 +1519,19 @@ async function bqLoyaltyValuesAppend(range, values) {
     return { rowNumber: nextRowNumber++, values: next };
   });
   await bqLoyaltyInsertRows(bigquery, title, entries);
+}
+
+async function claimLoyaltyGoldCard(token, email, claimedAt) {
+  const bigquery = getBigQueryClient();
+  const [job] = await bigquery.createQueryJob({
+    query: `UPDATE ${loyaltyTableRef('LoyaltyGoldCards')}
+      SET claimed_at = IF(claimed_at = '', @claimed_at, claimed_at), member_email = @email, status = 'active'
+      WHERE token = @token AND (claimed_at = '' OR member_email = @email)`,
+    params: { token, email, claimed_at: claimedAt },
+  });
+  await job.getQueryResults();
+  const [metadata] = await job.getMetadata();
+  return Number(metadata.statistics?.query?.numDmlAffectedRows) === 1;
 }
 
 // Removes rows by spreadsheet row number and closes the resulting gaps so the
@@ -5344,14 +5360,14 @@ export default async function handler(req, res) {
     const packageViews = ['packages', 'package-register', 'package-redeem', 'package-customer-search'];
     const historyViews = ['booking-history-preview', 'clear-booking-history'];
     const wixCalendarViews = ['wix-calendar-sync'];
-    const validGetViews = ['', 'calendar', 'patient-history', 'appointment-notes', 'business-profile', 'business-name', 'square-config', 'google-reviews', 'branches', 'services', 'therapists', 'staff-work-schedule', 'available-therapists', 'google-ads-report', 'loyalty-program', 'loyalty-dashboard', 'loyalty-eligibility', 'therapist-dashboard', 'therapist-session', 'unsubscribe', 'company-portal', 'company-join', 'find-booking', 'availability', 'unavailability', 'appointment-config-status', 'campaign-log', 'campaign-audience-options', 'review-request-audience', 'appointment-alerts-audience', 'confirm-attendance', 'therapist-accounts', 'wix-contacts', 'dashboard-users'];
+    const validGetViews = ['', 'calendar', 'patient-history', 'appointment-notes', 'business-profile', 'business-name', 'square-config', 'google-reviews', 'branches', 'services', 'therapists', 'staff-work-schedule', 'available-therapists', 'google-ads-report', 'loyalty-program', 'loyalty-dashboard', 'loyalty-eligibility', 'loyalty-gold-cards', 'loyalty-card', 'therapist-dashboard', 'therapist-session', 'unsubscribe', 'company-portal', 'company-join', 'find-booking', 'availability', 'unavailability', 'appointment-config-status', 'campaign-log', 'campaign-audience-options', 'review-request-audience', 'appointment-alerts-audience', 'confirm-attendance', 'therapist-accounts', 'wix-contacts', 'dashboard-users'];
     if (req.method === 'GET' && !validGetViews.includes(view) && !['review-request-reply', 'customer-communications', 'booking-notifications', 'booking-activity', 'therapist-name-merge', 'customer-search', 'customer-statement', 'wix-contacts-import', 'wix-bookings-import', ...packageViews, ...historyViews, ...wixCalendarViews].includes(view)) {
       return res.status(404).json({ message: 'Unknown booking view' });
     }
     const ownerOnlyRequest =
       ['therapist-name-merge', 'wix-contacts', 'wix-contacts-import', 'wix-bookings-import', ...packageViews, ...historyViews, ...wixCalendarViews].includes(view) ||
-      (req.method === 'GET' && ['patient-history', 'appointment-notes', 'business-profile', 'appointment-config-status', 'google-ads-report', 'loyalty-dashboard', 'google-reviews', 'unavailability', 'campaign-log', 'campaign-audience-options', 'review-request-audience', 'therapist-accounts'].includes(view)) ||
-      ['business-profile', 'appointment-config-migrate', 'dashboard-user', 'dashboard-user-update', 'dashboard-user-status', 'dashboard-user-password', 'therapist-account-status', 'complete-booking-details', 'delete-booking', 'delete-patient-history', 'appointment-note', 'campaign-audience', 'campaign-generate', 'campaign-send', 'loyalty-settings', 'loyalty-migrate', 'loyalty-member', 'loyalty-remove-member', 'loyalty-remove-company', 'loyalty-clear-ledger', 'loyalty-payment', 'loyalty-topup', 'loyalty-award', 'loyalty-redeem', 'company-portal-link', 'unavailability-delete', 'review-request-send', 'branches-migrate'].includes(view) ||
+      (req.method === 'GET' && ['patient-history', 'appointment-notes', 'business-profile', 'appointment-config-status', 'google-ads-report', 'loyalty-dashboard', 'loyalty-gold-cards', 'google-reviews', 'unavailability', 'campaign-log', 'campaign-audience-options', 'review-request-audience', 'therapist-accounts'].includes(view)) ||
+      ['business-profile', 'appointment-config-migrate', 'dashboard-user', 'dashboard-user-update', 'dashboard-user-status', 'dashboard-user-password', 'therapist-account-status', 'complete-booking-details', 'delete-booking', 'delete-patient-history', 'appointment-note', 'campaign-audience', 'campaign-generate', 'campaign-send', 'loyalty-settings', 'loyalty-migrate', 'loyalty-member', 'loyalty-gold-cards', 'loyalty-gold-card-lost', 'loyalty-remove-member', 'loyalty-remove-company', 'loyalty-clear-ledger', 'loyalty-payment', 'loyalty-topup', 'loyalty-award', 'loyalty-redeem', 'company-portal-link', 'unavailability-delete', 'review-request-send', 'branches-migrate'].includes(view) ||
       (req.method === 'POST' && ['branches', 'services', 'therapists', 'unavailability'].includes(view));
     if (ownerOnlyRequest) res.setHeader('Cache-Control', 'no-store');
     const dashboardSession = await getOwnerSession(req);
@@ -5759,7 +5775,7 @@ export default async function handler(req, res) {
       const imported = await store.importContacts(prepared.contacts);
       return res.status(200).json({ ...prepared.summary, imported, existing: prepared.contacts.length - imported });
     }
-    if (['business-profile', 'appointment-config-migrate', 'branches', 'services', 'therapists', 'therapist-account-status', 'mark-paid', 'issue-receipt', 'complete-booking-details', 'delete-booking', 'delete-patient-history', 'appointment-note', 'campaign-audience', 'campaign-generate', 'campaign-send', 'loyalty-settings', 'loyalty-migrate', 'loyalty-member', 'loyalty-remove-member', 'loyalty-remove-company', 'loyalty-clear-ledger', 'loyalty-payment', 'loyalty-topup', 'loyalty-award', 'loyalty-redeem', 'loyalty-set-primary-contact', 'company-portal-signup', 'company-portal-bulk-signup', 'company-join-signup', 'company-portal-link', 'square-create-checkout', 'cancel-booking', 'reschedule-booking', 'unavailability', 'unavailability-delete', 'review-request-send', 'appointment-alerts-send', 'reassign-therapist', 'couple-pair'].includes(view) && req.method === 'POST' && !isSameOriginRequest(req)) {
+    if (['business-profile', 'appointment-config-migrate', 'branches', 'services', 'therapists', 'therapist-account-status', 'mark-paid', 'issue-receipt', 'complete-booking-details', 'delete-booking', 'delete-patient-history', 'appointment-note', 'campaign-audience', 'campaign-generate', 'campaign-send', 'loyalty-settings', 'loyalty-migrate', 'loyalty-member', 'loyalty-gold-cards', 'loyalty-gold-card-lost', 'loyalty-remove-member', 'loyalty-remove-company', 'loyalty-clear-ledger', 'loyalty-payment', 'loyalty-topup', 'loyalty-award', 'loyalty-redeem', 'loyalty-set-primary-contact', 'company-portal-signup', 'company-portal-bulk-signup', 'company-join-signup', 'company-portal-link', 'square-create-checkout', 'cancel-booking', 'reschedule-booking', 'unavailability', 'unavailability-delete', 'review-request-send', 'appointment-alerts-send', 'reassign-therapist', 'couple-pair'].includes(view) && req.method === 'POST' && !isSameOriginRequest(req)) {
       return res.status(403).json({ message: 'Profile update origin is not allowed' });
     }
 
@@ -7183,6 +7199,118 @@ export default async function handler(req, res) {
       });
     }
 
+    if (req.method === 'GET' && view === 'loyalty-gold-cards') {
+      res.setHeader('Cache-Control', 'no-store');
+      await ensureLoyaltyTables();
+      const cardRows = (await bqLoyaltyValuesGet('LoyaltyGoldCards!A:F')).data.values || [];
+      const cards = cardRows.slice(1)
+        .filter((row) => row[0] && row[1] && (row[5] || (row[3] ? 'active' : 'unassigned')) === 'unassigned')
+        .map((row) => ({ cardId: row[0], token: row[1], createdAt: row[2] || '' }));
+      return res.status(200).json({ cards });
+    }
+
+    if (req.method === 'GET' && view === 'loyalty-card') {
+      res.setHeader('Cache-Control', 'no-store');
+      const token = String(req.query?.token || '').trim();
+      if (!/^[A-Za-z0-9_-]{43}$/.test(token)) {
+        return res.status(400).json({ message: 'This loyalty card link is invalid.' });
+      }
+      await ensureLoyaltyTables();
+      const cardRows = (await bqLoyaltyValuesGet('LoyaltyGoldCards!A:F')).data.values || [];
+      const card = cardRows.slice(1).find((row) => row[1] === token);
+      if (!card) return res.status(404).json({ message: 'This loyalty card was not found.' });
+      const status = card[5] || (card[3] ? 'active' : 'unassigned');
+      const staffAccess = dashboardSession?.role === 'owner';
+      if (status === 'unassigned' || (status === 'lost' && !staffAccess)) {
+        return res.status(200).json({
+          access: staffAccess ? 'staff' : 'public',
+          card: { cardId: card[0], status },
+        });
+      }
+      const email = normalizeLoyaltyEmail(card[4]);
+      const [memberRows, ledgerRows, settings] = await Promise.all([
+        bqLoyaltyValuesGet('LoyaltyMembers!A:L'),
+        bqLoyaltyValuesGet('LoyaltyLedger!A:J'),
+        getLoyaltySettings(),
+      ]);
+      const member = (memberRows.data.values || []).slice(1).find((row) => normalizeLoyaltyEmail(row[0]) === email);
+      if (!member) return res.status(404).json({ message: 'This card is not linked to an active member record. Ask the clinic for help.' });
+      const transactions = (ledgerRows.data.values || []).slice(1).filter((row) => normalizeLoyaltyEmail(row[1]) === email);
+      const pointsBalance = transactions.reduce((balance, row) => balance + (Number(row[4]) || 0), 0);
+      const membershipType = String(member[5] || 'regular').toLowerCase();
+      const membershipActive = membershipType === 'platinum'
+        ? loyaltyPlatinumHoursBalance(memberRows.data.values.slice(1), ledgerRows.data.values.slice(1), member[6], email) > 0
+        : isMembershipActive(member);
+      const membership = {
+        membershipType,
+        active: membershipActive,
+        paidThrough: member[7] || '',
+        discountPercent: membershipActive ? Number(settings.membershipPlans[membershipType]?.discountPercent) || 0 : 0,
+      };
+      return res.status(200).json({
+        access: staffAccess ? 'staff' : 'public',
+        card: { cardId: card[0], status },
+        rewards: {
+          pointsBalance,
+          pointsPerSession: settings.pointsPerSession,
+          redemptionPoints: settings.redemptionPoints,
+          redemptionDiscountPercent: settings.redemptionDiscountPercent,
+        },
+        membership,
+        ...(staffAccess ? { member: { name: member[1] || '', email, phone: member[2] || '' } } : {}),
+      });
+    }
+
+    if (req.method === 'POST' && view === 'loyalty-gold-cards') {
+      const count = Number(req.body?.count);
+      if (!Number.isInteger(count) || count < 1 || count > 1000) {
+        return res.status(400).json({ message: 'Choose a whole number of Gold cards between 1 and 1,000.' });
+      }
+      await ensureLoyaltyTables();
+      const cardRows = (await bqLoyaltyValuesGet('LoyaltyGoldCards!A:F')).data.values || [];
+      const existingIds = new Set(cardRows.slice(1).map((row) => row[0]).filter(Boolean));
+      const existingTokens = new Set(cardRows.slice(1).map((row) => row[1]).filter(Boolean));
+      const createdAt = new Date().toISOString();
+      const cards = Array.from({ length: count }, () => {
+        let cardId = '';
+        do {
+          cardId = `MTT-${crypto.randomBytes(6).readUIntBE(0, 6).toString().padStart(15, '0')}`;
+        } while (existingIds.has(cardId));
+        existingIds.add(cardId);
+
+        let token = '';
+        do {
+          token = crypto.randomBytes(32).toString('base64url');
+        } while (existingTokens.has(token));
+        existingTokens.add(token);
+        return { cardId, token, createdAt };
+      });
+      await bqLoyaltyValuesAppend('LoyaltyGoldCards!A:F', cards.map((card) => [
+        card.cardId, card.token, card.createdAt, '', '', 'unassigned',
+      ]));
+      return res.status(200).json({ cards });
+    }
+
+    if (req.method === 'POST' && view === 'loyalty-gold-card-lost') {
+      const token = String(req.body?.token || '').trim();
+      if (!/^[A-Za-z0-9_-]{43}$/.test(token)) {
+        return res.status(400).json({ message: 'This Gold card link is invalid.' });
+      }
+      await ensureLoyaltyTables();
+      const bigquery = getBigQueryClient();
+      const [job] = await bigquery.createQueryJob({
+        query: `UPDATE ${loyaltyTableRef('LoyaltyGoldCards')} SET status = 'lost'
+          WHERE token = @token AND (status = 'active' OR (status = '' AND claimed_at != ''))`,
+        params: { token },
+      });
+      await job.getQueryResults();
+      const [metadata] = await job.getMetadata();
+      if (Number(metadata.statistics?.query?.numDmlAffectedRows) !== 1) {
+        return res.status(409).json({ message: 'Only an active Gold card can be marked lost.' });
+      }
+      return res.status(200).json({ status: 'lost' });
+    }
+
     if (req.method === 'POST' && view === 'loyalty-migrate') {
       await ensureLoyaltyTables();
       // Only tables that are still empty are filled, so re-running this is safe.
@@ -7209,8 +7337,12 @@ export default async function handler(req, res) {
       let companyContactEmail = normalizeLoyaltyEmail(req.body?.companyContactEmail);
       const initialTopUpPaid = req.body?.initialTopUpPaid === true;
       const isPrimaryOwner = membershipType === 'platinum' && req.body?.isPrimaryOwner === true;
+      const goldCardToken = String(req.body?.goldCardToken || '').trim();
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !name || !['regular', 'gold', 'platinum', 'silver'].includes(membershipType)) {
         return res.status(400).json({ message: 'Enter a valid email, member name, and membership type.' });
+      }
+      if (goldCardToken && (membershipType !== 'gold' || !/^[A-Za-z0-9_-]{43}$/.test(goldCardToken))) {
+        return res.status(400).json({ message: 'A Gold card can only be assigned to a Gold member.' });
       }
       if (['silver', 'platinum'].includes(membershipType) && !organization) {
         return res.status(400).json({ message: 'Enter the company name for a corporate member.' });
@@ -7233,9 +7365,32 @@ export default async function handler(req, res) {
       const settings = await getLoyaltySettings();
       if (!settings.enabled) return res.status(409).json({ message: 'The loyalty program is currently paused.' });
       await ensureLoyaltyTables();
+      if (goldCardToken) {
+        const cardRows = (await bqLoyaltyValuesGet('LoyaltyGoldCards!A:F')).data.values || [];
+        const cardRow = cardRows.slice(1).find((row) => row[1] === goldCardToken);
+        if (!cardRow) return res.status(404).json({ message: 'This Gold card was not found. Generate or check the card again.' });
+        const cardStatus = cardRow[5] || (cardRow[3] ? 'active' : 'unassigned');
+        if (cardStatus === 'lost') {
+          return res.status(409).json({ message: 'This Gold card is marked lost. Scan an unassigned replacement card instead.' });
+        }
+        if (cardStatus === 'active' && normalizeLoyaltyEmail(cardRow[4]) !== email) {
+          return res.status(409).json({ message: 'This Gold card has already been assigned to another member.' });
+        }
+        const memberAlreadyHasCard = cardRows.slice(1).some((row) =>
+          row[1] !== goldCardToken &&
+          (row[5] || (row[3] ? 'active' : 'unassigned')) === 'active' &&
+          normalizeLoyaltyEmail(row[4]) === email,
+        );
+        if (memberAlreadyHasCard) {
+          return res.status(409).json({ message: 'This member already has a Gold card assigned.' });
+        }
+      }
       const membersResult = await bqLoyaltyValuesGet('LoyaltyMembers!A:L');
       const rows = membersResult.data.values || [];
       const existingIndex = rows.findIndex((row, index) => index > 0 && normalizeLoyaltyEmail(row[0]) === email);
+      if (goldCardToken && existingIndex >= 1 && !['regular', 'gold'].includes(String(rows[existingIndex][5] || '').toLowerCase())) {
+        return res.status(409).json({ message: 'This email is already enrolled in another membership. Contact the clinic before linking a Gold card.' });
+      }
       if (membershipType === 'platinum' && !companyContactEmail) {
         companyContactEmail = normalizeLoyaltyEmail(rows.slice(1).find((row) =>
           String(row[5] || '').toLowerCase() === 'platinum' &&
@@ -7282,6 +7437,9 @@ export default async function handler(req, res) {
         await bqLoyaltyValuesUpdate(`LoyaltyMembers!A${existingIndex + 1}:L${existingIndex + 1}`, [values]);
       } else {
         await bqLoyaltyValuesAppend('LoyaltyMembers!A:L', [values]);
+      }
+      if (goldCardToken && !(await claimLoyaltyGoldCard(goldCardToken, email, now))) {
+        return res.status(409).json({ message: 'Another staff member assigned this Gold card at the same time. Refresh the card and member lists.' });
       }
       if (membershipType === 'platinum' && isPrimaryOwner) {
         await demoteOtherPrimaryContacts(sheets, rows.slice(1), organization, email);
