@@ -22,4 +22,5 @@ export function validateDashboardAppointmentTime(time: string, duration?: number
 export function validateAppointmentTime(time: string, branch?: BookingBranch, date?: string, duration?: number): void;
 export function branchPaymentOptions(branch?: BookingBranch): { clinic: boolean; deposit: boolean; full: boolean };
 export function validateBranchPaymentOptions(branch?: BookingBranch): { clinic: boolean; deposit: boolean; full: boolean };
+export function isSessionPackageService(name: string): boolean;
 export function bookingCategories(services: { name: string; category?: string; active?: boolean }[]): string[];

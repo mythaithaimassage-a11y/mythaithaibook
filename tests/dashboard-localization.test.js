@@ -265,7 +265,7 @@ test('time-off popup closes only after a successful save', async () => {
   }
 });
 
-test('calendar Add menu exposes package onboarding only to owners in both fullscreen layouts and languages', () => {
+test('calendar Add menu no longer offers package onboarding', () => {
   for (const role of ['owner', 'branch_manager', 'branch_receptionist']) {
     for (const language of ['en', 'th']) {
       for (const compactCalendar of [false, true]) {
@@ -273,7 +273,7 @@ test('calendar Add menu exposes package onboarding only to owners in both fullsc
           dashboardUser: { role, branchIds: ['1'] },
         });
         const label = language === 'en' ? 'Package onboarding' : 'ลงทะเบียนแพ็กเกจ';
-        assert.equal(html.includes(label), role === 'owner');
+        assert.equal(html.includes(label), false);
       }
     }
   }

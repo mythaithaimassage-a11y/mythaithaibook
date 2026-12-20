@@ -44,7 +44,10 @@ function harness(file, options = {}) {
     exports: module.exports,
     require(path) {
       if (path === 'react') return hooks;
-      if (path === './localization') return { useTranslation: () => ({ translate: (text) => text }) };
+      if (path === './localization') return {
+        useTranslation: () => ({ translate: (text) => typeof text === 'string' ? text : text.key }),
+        message: (key, values) => ({ key, values }),
+      };
       if (path === './gold-card-scan') return parseModule.exports;
       if (path === './GoldCardScanner') return { default: () => null };
       if (path === 'jsqr') return { default: options.decode || (() => null) };
@@ -249,6 +252,59 @@ test('card lookup accepts only an unassigned card for signed-in staff', async ()
     if (expected) assert.equal(selected.token, token);
     else assert.ok(h.states.get(5));
   }
+});
+
+test('appointment scanning accepts active cards only for signed-in staff', async () => {
+  for (const [access, status, expected] of [['staff', 'active', true], ['public', 'active', false], ['staff', 'lost', false], ['staff', 'unassigned', false]]) {
+    let selected;
+    const h = harness('GoldCardScanner.tsx', {
+      states: { 0: false, 2: cardUrl },
+      fetch: async () => ({ ok: true, json: async () => ({ access, card: { status, cardId: 'MTT-123' } }) }),
+    });
+    const tree = h.render({ purpose: 'appointment', onSelect: (card) => { selected = card; }, onCancel() {} });
+    await button(tree, 'Use card link').props.onClick();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(Boolean(selected), expected, `${access} ${status}`);
+  }
+});
+
+test('appointment scan checks in without using Hot Stone until the customer confirms', async () => {
+  const actions = [];
+  let confirmed = false;
+  let updated;
+  const details = {
+    member: { name: 'Member', email: 'member@example.com', paidFrom: '2026-01-01', paidThrough: '2026-12-31', active: true },
+    points: 100, hotStone: { used: 0, allowance: 1, alreadyRedeemed: false },
+    booking: { id: 'MTT-1', checkedInAt: '', paidAmount: 0, total: 100 },
+    visits: [], history: [],
+  };
+  const h = harness('GoldAppointment.tsx', {
+    window: { location: { origin: 'https://mythaithaibook.vercel.app' }, confirm: () => confirmed },
+    fetch: async (_url, options) => {
+      const body = JSON.parse(options.body);
+      actions.push(body.action);
+      assert.equal(body.bookingId, 'MTT-1');
+      assert.equal(body.token, token);
+      if (body.action === 'scan') details.booking.checkedInAt = '2026-12-20T12:00:00Z';
+      if (body.action === 'redeem') details.hotStone = { used: 1, allowance: 1, alreadyRedeemed: true };
+      return { ok: true, json: async () => structuredClone(details) };
+    },
+  });
+  const props = { bookingId: 'MTT-1', onChanged: async (booking) => { updated = booking; } };
+  button(h.render(props), 'Scan Gold card').props.onClick();
+  const scanner = find(h.render(props), (item) => typeof item.type === 'function' && item.props.purpose === 'appointment');
+  scanner.props.onSelect({ cardId: 'MTT-123', token });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(actions, ['inspect', 'scan', 'inspect']);
+  assert.ok(updated.checkedInAt);
+  button(h.render(props), 'Confirm free Hot Stone with customer').props.onClick();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(actions, ['inspect', 'scan', 'inspect']);
+  confirmed = true;
+  button(h.render(props), 'Confirm free Hot Stone with customer').props.onClick();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(actions, ['inspect', 'scan', 'inspect', 'redeem', 'inspect']);
+  assert.equal(h.states.get(2).hotStone.used, 1);
 });
 
 test('camera scan stops camera tracks after a card is found or the scanner is closed', async () => {

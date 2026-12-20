@@ -7,6 +7,7 @@ import { emptyPatientHistory } from '../lib/patient-history.js';
 import { BOOKING_TABLE_FIELDS } from '../lib/booking-schema.js';
 import { bookingEditVersion } from '../lib/booking-edit.js';
 import { defaultBusinessHours } from '../lib/booking-options.js';
+import { preparePackageRedemption, validatePackageRegistration } from '../lib/packages.js';
 import { createDashboardChallengeStore, handleDashboardChallengeQuery, readDashboardOtp } from './helpers/dashboard-auth.js';
 
 test('booking choices persist, skipped history writes nothing, and standalone history only updates the matched patient record', async (t) => {
@@ -47,6 +48,7 @@ test('booking choices persist, skipped history writes nothing, and standalone hi
     [3, 'RMT Massage', 'RMT', 60, 120, 10, 'TRUE', 0, '', 'TRUE'],
     [4, 'Inactive Massage', 'Thai', 60, 100, 10, 'FALSE', 0.13, '', 'FALSE'],
     [5, 'Hot Stone Add-on', 'Add-on', 15, 20, 0, 'FALSE', 0.13, '', 'TRUE'],
+    [99, 'Package: 60 min x 4 Sessions', 'Packages', 60, 360, 10, 'FALSE', 0.13, '', 'TRUE'],
   ];
   const therapistRows = [
     [1, 'Test Therapist', '', 5, 'TRUE', 'FALSE', '1', '{}', 'TRUE'],
@@ -356,6 +358,9 @@ test('booking choices persist, skipped history writes nothing, and standalone hi
     date: '2026-11-01', time: '10:00 AM', durationMinutes: 60,
     subtotalAmount: '100', taxRate: 0.13, paymentOption: 'clinic', skipPatientHistory: true,
   };
+  const publicServices = await request('services', null, { method: 'GET' });
+  assert.equal(publicServices.data.services.find((service) => service.id === 99).active, false);
+  assert.equal((await request('', { ...base, serviceName: 'Package: 60 min x 4 Sessions' })).code, 410);
   assert.equal((await request('booking-notifications', null, { method: 'GET' })).code, 401);
   assert.equal((await request('', { ...base, time: '09:45 AM' })).code, 400);
   assert.equal((await request('reschedule-booking', { bookingId: 'MTT-test', email: base.email, date: base.date, time: '09:30 AM' })).code, 404);
@@ -696,6 +701,10 @@ test('booking choices persist, skipped history writes nothing, and standalone hi
     paidAmount: '999', paymentOption: 'full', subtotalAmount: 1, taxRate: 0, skipPatientHistory: false,
     bookingNote: 'Internal team reference: only Tanya',
   };
+  cookie = ownerCookie;
+  assert.equal((await request('package-register', {})).code, 410);
+  assert.equal((await request('package-redeem', {})).code, 410);
+  assert.equal((await request('manual-booking', { ...manual, serviceId: '99' })).code, 400);
   cookie = '';
   assert.equal((await request('manual-booking', manual)).code, 401);
   const expiredStaffAvailability = await request('available-therapists', null, {
@@ -1282,6 +1291,34 @@ test('booking choices persist, skipped history writes nothing, and standalone hi
   assert.equal(freeReceipt.code, 200, JSON.stringify(freeReceipt.data));
   assert.equal(freeReceipt.data.receipt.total, 0);
   assert.equal((await request('issue-receipt', { bookingId: fullyDiscounted.booking_id })).data.receipt.total, 0);
+  const freeGold = { ...editable, booking_id: 'gold-free', total: 0, paid_amount: 0, membership_type: 'gold',
+    discount_percent: 100, membership_discount_amount: 100, manual_discount: 0, receipt_number: '', receipt_reconciliation: '',
+    checked_in_at: '2026-01-01T15:00:00.000Z', checked_in_by: 'Front Desk' };
+  records.push(freeGold);
+  const freeGoldReceipt = await request('issue-receipt', { bookingId: freeGold.booking_id });
+  assert.equal(freeGoldReceipt.code, 200, JSON.stringify(freeGoldReceipt.data));
+  assert.equal(freeGoldReceipt.data.receipt.total, 0);
+  const overpaidGold = { ...freeGold, booking_id: 'gold-overpaid', total: 101.7, paid_amount: 113,
+    discount_percent: 10, membership_discount_amount: 10 };
+  records.push(overpaidGold);
+  const overpaidGoldReceipt = await request('issue-receipt', { bookingId: overpaidGold.booking_id });
+  assert.equal(overpaidGoldReceipt.code, 200, JSON.stringify(overpaidGoldReceipt.data));
+  assert.equal(overpaidGoldReceipt.data.receipt.overpaymentAmount, 11.3);
+  const historicalPackage = { ...editable, booking_id: 'WIX-old-package', service_name: 'Package: 60 min x 4 Sessions',
+    date: '2026-11-01', duration_minutes: 60, status: 'Confirmed', total: 0, paid_amount: 0,
+    membership_type: '', discount_percent: 0, membership_discount_amount: 0, intake_notes: '',
+    receipt_number: '', receipt_issued_at: '', receipt_email_status: '', receipt_reconciliation: '',
+    checked_in_at: '2026-11-01T15:00:00.000Z', checked_in_by: 'Front Desk' };
+  const oldPurchase = validatePackageRegistration({ email: historicalPackage.email, customerName: 'Client',
+    packageName: historicalPackage.service_name, purchaseReference: 'old-purchase', purchaseDate: '2026-01-01',
+    durationMinutes: 60, remainingSessions: 4, subtotal: 360, taxRate: 0.13, confirmed: true });
+  const oldUsage = preparePackageRedemption(oldPurchase, historicalPackage, { completed: true });
+  Object.assign(historicalPackage, { intake_notes: oldUsage.notes, total: oldUsage.total, paid_amount: oldUsage.total });
+  records.push(historicalPackage);
+  const historicalReceipt = await request('issue-receipt', { bookingId: historicalPackage.booking_id });
+  assert.equal(historicalReceipt.code, 200, JSON.stringify(historicalReceipt.data));
+  assert.equal(historicalReceipt.data.receipt.packageUsage.remainingSessions, 3);
+  assert.equal(historicalReceipt.data.receipt.packageUsage.newPayment, 0);
   const retryRecord = { ...editable, booking_id: 'discount-email-failure', receipt_number: '', receipt_reconciliation: '', checked_in_at: '2026-01-01T15:00:00.000Z', checked_in_by: 'Front Desk' };
   records.push(retryRecord);
   const retryEdit = { ...editBody(), bookingId: retryRecord.booking_id,

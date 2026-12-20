@@ -175,9 +175,7 @@ activity timestamp in the clinic time zone, and actor. The seven-day window
 still refers to when the activity occurred.
 
 Calendar toolbar dropdowns stay above sticky calendar headers and scroll within
-the viewport, including fullscreen. Owners can use **Add > Package onboarding**
-to open the existing package registration/verification form in Package tracking;
-the shortcut exits fullscreen first and preserves owner-only package access.
+the viewport, including fullscreen.
 
 The calendar **Manage** menu includes **Therapist availability** and **Work
 schedule**, also in mobile/fullscreen mode. Availability opens a modal above
@@ -841,82 +839,19 @@ Unmapped names are kept unchanged. `therapistGroups` and
 Regression tests:
 `node --test tests/wix-contacts.test.js tests/wix-bookings.test.js tests/wix-paid-receipts.test.js tests/packages.test.js`.
 
-## Prepaid package tracking by session duration
+## Historical prepaid packages
 
-Open **Grow → Package tracking** in the owner dashboard. This is separate
-from loyalty points and corporate prepaid hours; no existing booking or
-loyalty schema is changed. The authorized new BigQuery table
-`session_packages` is created on first use in the existing dataset (override
-with `BIGQUERY_PACKAGES_TABLE`). Existing IAM permissions cover it. The table
-contains the customer's email/name, package duration/price/tax, unique
-purchase reference/date, verified starting balance, remaining minutes,
-revision, and JSON usage history. A package session's duration is its unit:
-using a 90-minute booking from a four-session, 60-minute package deducts 90
-minutes (1.5 session-equivalents) and leaves 150 minutes (2.5
-session-equivalents).
+Prepaid session packages are discontinued: new sales, registrations and
+deductions are disabled, including deductions from previously sold packages.
+Single-visit couple massages and corporate prepaid hours are unaffected.
 
-1. **Register a verified purchase.** Enter the actual full package price
-   before tax, purchase date, session duration, and a unique purchase
-   reference. Confirm that payment and the starting balance have been
-   verified. Start with four session-equivalents for a new purchase or the
-   verified remaining number (0-4) for an existing package.
-2. **Find the customer/package** by name, email, package name or purchase
-   reference. Multiple genuine purchases use different purchase references.
-   Registering the same reference again never resets or replenishes a balance;
-   conflicting registrations fail explicitly.
-3. **Link a completed booking** with the same email. Confirm that it belongs
-   to the package and has not already been deducted from the registered
-   starting balance. The booking's actual duration is deducted in minutes
-   (including fractional session-equivalents), and the booking is covered by
-   the proportional allocated prepaid value. There is no new charge.
-4. **Issue the receipt** through the existing booking controls. The receipt
-   email (text/HTML), dashboard receipt, and printed receipt include package
-   name/reference, one deducted session, remaining balance **after that visit**,
-   allocated value, and **$0 new payment collected**. Reissuing a receipt does
-   not deduct another session; older receipt balances remain snapshots.
-
-If a verified remaining balance already includes old visits, **do not deduct
-those visits again**. To track those visits for receipts, verify/register the
-balance before the visits being linked, then link them chronologically. The
-Wix CSV cannot establish purchases, the number of packages bought, or the
-remaining balance on its own. Existing historical package records accidentally
-priced at the full package amount can be corrected by linking their verified
-package **before** receipt issuance; issued receipts are never rewritten.
-
-Deductions use a single BigQuery transaction that updates both the package
-balance/history and booking. Revision/snapshot guards reject stale concurrent
-updates; refresh/retry after conflicts. The same booking cannot be linked
-twice or to another package, and an exhausted package cannot cover a fifth
-session. Full-package cents (subtotal and tax) are allocated across four
-sessions without rounding away or creating money.
-
-Only confirmed/completed bookings whose treatment time has passed qualify.
-Future visits, cancelled/no-show visits, customer/duration mismatches,
-pre-purchase visits, existing receipts, and existing loyalty/membership
-benefit use are rejected. Non-Wix bookings with a recorded payment must be
-reconciled before using a package; reconstructed historical Wix payments may
-be replaced by the package allocation. Linked visits cannot be deleted,
-cancelled/refunded, rescheduled, or have their amounts/contact details changed
-through the normal booking controls. This keeps the usage record and receipts
-auditable. There is no automatic cancellation credit or package refund flow;
-such corrections need reconciliation, not deletion of the audit history.
-
-Package purchase registration itself is an owner verification operation, not
-a payment collection, automatic email, or purchase receipt. Visit receipts
-document use of prepayment; they must not be counted as additional cash
-collections on top of the original package purchase.
-
-Owner-only API routes:
-
-- `GET /api/booking?view=packages&search=<text>&offset=0` (50 packages/page).
-- `POST /api/booking?view=package-register` with `email`, `customerName`,
-  `packageName`, `purchaseReference`, `purchaseDate`, `durationMinutes`,
-  `remainingSessions`, full-package `subtotal`, `taxRate` (0 or 0.13), and
-  `confirmed: true`.
-- `POST /api/booking?view=package-redeem` with `packageId` and `bookingId`.
-
-POSTs require the same-origin owner session. Table names cannot target existing
-booking, loyalty, payment, patient, contact or campaign tables.
+Owners can review existing purchases, balances and usage under **Grow →
+Package tracking** or `GET /api/booking?view=packages`; these records are
+read-only. Existing linked visit records and receipt snapshots are preserved.
+Unlinked historical package visits require manual reconciliation before
+issuing a receipt. The `session_packages` table (override with
+`BIGQUERY_PACKAGES_TABLE`) is not deleted. Handle outstanding balances and any
+refunds outside the app; the app does not automatically refund them.
 
 ## Loyalty program tables in BigQuery
 
@@ -928,6 +863,31 @@ The welcome email links to the digital card, where the member can show a QR
 code to staff; staff must sign in to see contact details. Card links and QR
 codes should be kept private because they also allow access to rewards and
 booking features. Staff can alternatively find the member by email.
+
+In appointment details, signed-in owners, branch managers and receptionists can
+scan the member's card (or paste its link). The card must match the booking's
+email. Scanning on the appointment date checks the customer in and applies
+the active Gold discount; both Gold start and end dates must be recorded.
+The panel shows the points balance, visit and rewards history, last therapist
+and monthly Hot Stone usage. Branch staff see only their accessible bookings
+and associated transactions. Scanning does not redeem points; points remain
+subject to the existing completed-and-paid visit rules.
+
+After confirming with the customer, staff can add and record one free Hot
+Stone add-on per calendar month during the Gold plan. Older settings above one
+are treated as one; the owner can still set the allowance to zero. A free add-on shown at
+booking is provisional until the visit is scanned and confirmed; if it was
+already used or the customer declines it, the selected add-on is charged at
+the Gold rate. Booking prices from older appointments use the current
+configured Hot Stone price. Package bookings, incompatible discounts, unknown
+tax rates and issued receipts require manual reconciliation.
+
+The app does not issue refunds for Gold adjustments. If the amount already
+paid exceeds the new total, staff must refund the excess separately. Before
+issuing a receipt, they can confirm the completed manual refund in the scan
+panel, which updates the recorded payment; otherwise the receipt flags the
+overpayment for manual reconciliation. A receipt already issued cannot be
+changed by scanning. Calendar update failures are reported for manual repair.
 
 The loyalty settings, members, ledger, and company registrations live in the
 same BigQuery dataset, in `loyalty_settings`, `loyalty_members`,
@@ -1332,13 +1292,11 @@ endpoint — is rejected with a message naming the current primary contact, if
 one exists.
 
 After a member's appointment treatment time has passed, staff can confirm an
-eligible visit from the dashboard. Standard/Gold point awards are based on the
-amount actually paid, and Platinum visits covered by prepaid hours deduct the
-session duration from the company's shared balance, while paying the Platinum
-service discount rate. A completed, fully paid single
-session receives the first-session multiplier when it is the customer's first
-qualifying visit. Gold free Hot Stone add-ons and visit records are limited by
-the configured monthly allowance. Booking IDs are recorded so point awards,
+eligible visit from the dashboard. Standard/Gold point awards are prorated by
+session duration for eligible fully paid visits. Platinum visits covered by
+prepaid hours deduct the session duration from the company's shared balance.
+Gold Hot Stone use is confirmed at check-in and limited to one per calendar
+month. Booking IDs are recorded so point awards,
 prepaid-hour use, or a free add-on cannot be recorded twice. Staff can redeem
 points against a fully paid booking before its receipt is issued. Receipts show
 any membership or group-benefit discount already applied at booking, then any
@@ -1648,9 +1606,8 @@ payment option `clinic`.
 ### Hot Stone add-on and Platinum surcharge
 
 The Hot Stone add-on is no longer listed as a bookable service. It appears as a
-checkbox under the service grid, adds its price and duration to the
-appointment, and is appended to the service name on the booking record and
-calendar event.
+checkbox under the service grid, adds its price to the appointment, and is
+appended to the service name on the booking record and calendar event.
 
 Membership pricing is applied to the service and the add-on separately:
 
@@ -1659,14 +1616,15 @@ Membership pricing is applied to the service and the add-on separately:
   surcharge** added only when the add-on is selected. The surcharge amount is
   configured in **Loyalty settings → Platinum Hot Stone surcharge ($)** and
   defaults to `$5`.
-- **Gold** — the plan discount on the service; the add-on is free when the
-  member's monthly free Hot Stone allowance is still available.
+- **Gold** — the plan discount on the service; the add-on is provisionally
+  free when the member's monthly allowance is available and is confirmed at
+  the appointment.
 - **Silver / regular** — the plan discount applies to both.
 
 ### Automatic membership eligibility prompt
 
 When a customer finishes typing their email on step 3, the portal calls
-`GET /api/booking?view=loyalty-eligibility` and, if a paid membership is found,
+`GET /api/booking?view=loyalty-eligibility` for the appointment date and, if a paid membership is found,
 shows a banner ("You have an eligible Platinum plan — 30% discount") listing the
 benefits. The same response drives the pricing above, so the discount, add-on
 pricing, and surcharge on the step 4 summary always match the banner.

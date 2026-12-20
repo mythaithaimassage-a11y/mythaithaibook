@@ -5,9 +5,10 @@ import { parseGoldCardLink } from './gold-card-scan';
 type Props = {
   onSelect: (card: { cardId: string; token: string }) => void;
   onCancel: () => void;
+  purpose?: 'enrollment' | 'appointment';
 };
 
-export default function GoldCardScanner({ onSelect, onCancel }: Props) {
+export default function GoldCardScanner({ onSelect, onCancel, purpose = 'enrollment' }: Props) {
   const { translate: tr } = useTranslation();
   const video = useRef<HTMLVideoElement>(null);
   const controller = useRef<AbortController | null>(null);
@@ -53,8 +54,9 @@ export default function GoldCardScanner({ onSelect, onCancel }: Props) {
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || 'Unable to check this Gold card.');
-      if (data.access !== 'staff') throw new Error('Sign in as staff to activate a Gold card.');
-      if (data.card?.status !== 'unassigned') throw new Error('This Gold card is already assigned or unavailable. Scan an unassigned card.');
+      if (data.access !== 'staff') throw new Error('Sign in as staff to use a Gold card.');
+      if (purpose === 'enrollment' && data.card?.status !== 'unassigned') throw new Error('This Gold card is already assigned or unavailable. Scan an unassigned card.');
+      if (purpose === 'appointment' && data.card?.status !== 'active') throw new Error('This Gold card is lost, unassigned or unavailable.');
       if (!data.card.cardId) throw new Error('This Gold card has no card ID. Contact the clinic.');
       onSelect({ cardId: data.card.cardId, token: parsed.token });
     } catch (failure) {
@@ -194,7 +196,7 @@ export default function GoldCardScanner({ onSelect, onCancel }: Props) {
       </label>
       <div className="flex flex-wrap gap-2">
         <button type="button" disabled={!cardLink.trim() || checking || waitingForCanva} onClick={() => void checkLink(cardLink)} className="rounded-lg border border-amber-700 px-3 py-2 text-xs font-bold text-amber-900 disabled:opacity-50">{tr('Use card link')}</button>
-        <button type="button" onClick={onCancel} className="rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs">{tr('Continue without a physical card')}</button>
+        <button type="button" onClick={onCancel} className="rounded-lg border border-stone-300 bg-white px-3 py-2 text-xs">{tr(purpose === 'appointment' ? 'Cancel scan' : 'Continue without a physical card')}</button>
       </div>
     </div>
   );

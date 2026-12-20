@@ -30,9 +30,10 @@ import EditBooking from './EditBooking';
 import AppointmentList, { matchesAppointment } from './AppointmentList';
 import BookingNote from './BookingNote';
 import AppointmentCheckIn, { formatCheckInTime } from './AppointmentCheckIn';
+import GoldAppointment from './GoldAppointment';
 import CheckInReminders from './CheckInReminders';
 import { LanguageProvider, createTranslator, message, useTranslation } from './localization';
-import { AVAILABLE_TIMES, BOOKING_DEPOSIT_AMOUNT, branchPaymentOptions, bookingCategories, branchAppointmentTimes, dashboardAppointmentTimes, businessHoursForDate, appointmentTimeMinutes } from '../lib/booking-options.js';
+import { AVAILABLE_TIMES, BOOKING_DEPOSIT_AMOUNT, branchPaymentOptions, bookingCategories, branchAppointmentTimes, dashboardAppointmentTimes, businessHoursForDate, appointmentTimeMinutes, isSessionPackageService } from '../lib/booking-options.js';
 import BusinessHours from './BusinessHours';
 import TherapistNameMerge from './TherapistNameMerge';
 import { emptyPatientHistory } from '../lib/patient-history.js';
@@ -88,10 +89,8 @@ const INITIAL_SERVICES = [
   { id: 13, name: "Thai Combo Swedish + Hot Stone - Couple (60 min)", category: "Hot Stone Combo", duration: 60, price: 205, deposit: 45, isRmt: false, taxRate: 0.13, description: "Hot Stone Combo for 2 people" },
   { id: 14, name: "Thai Combo Swedish + Hot Stone - Couple (90 min)", category: "Hot Stone Combo", duration: 90, price: 295, deposit: 60, isRmt: false, taxRate: 0.13, description: "Hot Stone Combo for 2 people" },
 
-  // Add-ons & Packages
+  // Add-ons
   { id: 15, name: "Hot Stone Add-On", category: "Add-On & Packages", duration: 15, price: 15, deposit: 0, isRmt: false, taxRate: 0.13, description: "Add warm volcanic stones to any treatment" },
-  { id: 16, name: "Package: 60 min x 4 Sessions", category: "Add-On & Packages", duration: 60, price: 360, deposit: 50, isRmt: false, taxRate: 0.13, description: "Bundled 4 sessions of 60 min massage" },
-  { id: 17, name: "Package: 90 min x 4 Sessions", category: "Add-On & Packages", duration: 90, price: 540, deposit: 100, isRmt: false, taxRate: 0.13, description: "Bundled 4 sessions of 90 min massage" },
 
   // Regulated Healthcare & RMT
   { id: 18, name: "Registered Massage Therapy (RMT 60 min)", category: "RMT Healthcare", duration: 60, price: 120, deposit: 30, isRmt: true, taxRate: 0.00, description: "Regulated Healthcare with Insurance Receipt" },
@@ -2802,6 +2801,7 @@ function CustomerPortal({
   const [membershipCheckMessage, setMembershipCheckMessage] = useState('');
   const [membershipCheckLoading, setMembershipCheckLoading] = useState(Boolean(goldCardBookingPrefill?.customer?.email));
   const [membershipCheckFailed, setMembershipCheckFailed] = useState(false);
+  const membershipCheckVersion = useRef(0);
   const [showGoldPlanDialog, setShowGoldPlanDialog] = useState(false);
   const [squareEnabled, setSquareEnabled] = useState(false);
   const [squareCheckoutLoading, setSquareCheckoutLoading] = useState(false);
@@ -2945,7 +2945,7 @@ function CustomerPortal({
   );
 
   const filteredServices = useMemo(() => {
-    const bookable = services.filter((s) => s.active !== false && !HOT_STONE_ADDON_PATTERN.test(s.name || ''));
+    const bookable = services.filter((s) => s.active !== false && !isSessionPackageService(s.name) && !HOT_STONE_ADDON_PATTERN.test(s.name || ''));
     if (selectedCategory === 'All') return bookable;
     return bookable.filter(s => s.category === selectedCategory);
   }, [services, selectedCategory]);
@@ -3030,9 +3030,11 @@ function CustomerPortal({
 
   const updateCustomer = (field, val) => {
     if (field === 'email') {
+      membershipCheckVersion.current += 1;
       setMembershipBenefit(null);
       setMembershipCheckMessage('');
       setMembershipCheckFailed(false);
+      setMembershipCheckLoading(false);
     }
     setBookingData(prev => ({
       ...prev,
@@ -3043,13 +3045,15 @@ function CustomerPortal({
   const checkMembershipEligibility = async () => {
     const email = bookingData.customer.email.trim();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return;
+    const requestVersion = ++membershipCheckVersion.current;
     setMembershipCheckLoading(true);
     setMembershipCheckFailed(false);
     setMembershipCheckMessage('Checking membership eligibility…');
     try {
-      const response = await fetch(`/api/booking?view=loyalty-eligibility&email=${encodeURIComponent(email)}`, { cache: 'no-store' });
+      const response = await fetch(`/api/booking?${new URLSearchParams({ view: 'loyalty-eligibility', email, date: bookingData.date })}`, { cache: 'no-store' });
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || 'Could not check membership.');
+      if (requestVersion !== membershipCheckVersion.current) return;
       if (data.eligible) {
         setMembershipBenefit(data);
         const planName = data.membershipType === 'gold' ? 'Gold' : data.membershipType === 'platinum' ? 'Platinum' : 'Silver';
@@ -3064,17 +3068,20 @@ function CustomerPortal({
         setMembershipCheckMessage('No active paid membership found. Regular points rewards remain available.');
       }
     } catch (error) {
+      if (requestVersion !== membershipCheckVersion.current) return;
       setMembershipBenefit(null);
       setMembershipCheckFailed(true);
       setMembershipCheckMessage(error.message || 'Could not check membership eligibility.');
     } finally {
-      setMembershipCheckLoading(false);
+      if (requestVersion === membershipCheckVersion.current) setMembershipCheckLoading(false);
     }
   };
 
   useEffect(() => {
-    if (goldCardBookingPrefill?.customer?.email) void checkMembershipEligibility();
-  }, [goldCardBookingPrefill]);
+    membershipCheckVersion.current += 1;
+    setMembershipBenefit(null);
+    if (bookingData.customer.email.trim()) void checkMembershipEligibility();
+  }, [bookingData.date]);
 
   const updateIntake = (field, val) => {
     setBookingData(prev => ({
@@ -3488,7 +3495,7 @@ function CustomerPortal({
             <div className="pt-4 border-t border-stone-200">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
                 <div>
-                  <h2 className="text-xl font-bold text-stone-900">2. Select Service or Package</h2>
+                  <h2 className="text-xl font-bold text-stone-900">2. Select Service</h2>
                   <p className="text-xs text-stone-500">Official rates & treatments list</p>
                 </div>
               </div>
@@ -3601,7 +3608,7 @@ function CustomerPortal({
                     className="mt-1.5 w-full rounded-xl border border-stone-300 bg-white p-2.5 text-sm"
                   >
                     <option value="">Choose a service</option>
-                    {services.filter((service) => service.active !== false && !HOT_STONE_ADDON_PATTERN.test(service.name || '')).map((service) => (
+                    {services.filter((service) => service.active !== false && !isSessionPackageService(service.name) && !HOT_STONE_ADDON_PATTERN.test(service.name || '')).map((service) => (
                       <option key={service.id} value={service.id}>{service.name}</option>
                     ))}
                   </select>
@@ -4363,6 +4370,9 @@ function CustomerPortal({
                       <span>{hotStoneAddOnService?.name}:</span>
                       <span className="font-semibold text-stone-800">${financials.hotStoneBase.toFixed(2)}</span>
                     </div>
+                  )}
+                  {financials.hotStoneBase > 0 && membershipBenefit?.membershipType === 'gold' && membershipBenefit.freeHotStoneAvailable && (
+                    <p className="text-amber-900">Free Hot Stone is provisional until staff confirm your monthly allowance at your appointment. If already used, the add-on is charged at the Gold rate.</p>
                   )}
                   {financials.platinumSurcharge > 0 && (
                     <div className="flex justify-between">
@@ -7352,18 +7362,6 @@ function AdminPortal({
       setCalendarFullscreenError(error instanceof Error ? error.message : 'Unable to open Work schedule.');
     }
   };
-  const openCalendarPackageOnboarding = async () => {
-    if (dashboardUser.role !== 'owner') return;
-    setCalendarFullscreenError('');
-    try {
-      if (document.fullscreenElement === calendarPanelRef.current) await document.exitFullscreen();
-      setCalendarFullscreen(false);
-      setActiveTab('packages');
-    } catch (error) {
-      setCalendarFullscreenError(error instanceof Error ? error.message : 'Unable to open package onboarding.');
-    }
-  };
-
   useEffect(() => {
     if (activeTab !== 'calendar') return;
     void loadCalendar();
@@ -8026,10 +8024,6 @@ function AdminPortal({
                   <button type="button" onClick={(event) => { event.currentTarget.closest('details').open = false; openQuickBooking(); }} className="w-full rounded-lg px-4 py-3 text-left hover:bg-blue-50">{tr("Quick Sale")} <span className="block text-[10px] text-stone-500">{tr("Quick appointment · no payment")}</span></button>
                   <button type="button" onClick={(event) => { event.currentTarget.closest('details').open = false; openQuickBooking(); }} className="w-full border-t border-stone-100 px-4 py-3 text-left hover:bg-blue-50">{tr("Appointment")}</button>
                   {dashboardUser.role === 'owner' && <>
-                    <button type="button" onClick={(event) => {
-                      event.currentTarget.closest('details').open = false;
-                      void openCalendarPackageOnboarding();
-                    }} className="w-full border-t border-stone-100 px-4 py-3 text-left hover:bg-blue-50">{tr("Package onboarding")}</button>
                     <button type="button" onClick={() => {
                       setUnavailabilityForm((current) => ({
                         ...current, scope: calendarTherapist === 'all' ? 'business' : 'therapist',
@@ -9315,7 +9309,7 @@ function AdminPortal({
                     </label>
                     <label className="text-xs font-semibold text-slate-700">{tr("Service discount (%)")}<input type="number" min="0" max="100" step="0.1" required value={loyaltySettings.membershipPlans.gold.discountPercent} onChange={(event) => setLoyaltySettings((current) => ({ ...current, membershipPlans: { ...current.membershipPlans, gold: { ...current.membershipPlans.gold, discountPercent: event.target.value } } }))} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm" />
                     </label>
-                    <label className="text-xs font-semibold text-slate-700">{tr("Free Hot Stone add-ons / month")}<input type="number" min="0" max="100" step="1" required value={loyaltySettings.membershipPlans.gold.freeHotStonePerMonth} onChange={(event) => setLoyaltySettings((current) => ({ ...current, membershipPlans: { ...current.membershipPlans, gold: { ...current.membershipPlans.gold, freeHotStonePerMonth: event.target.value } } }))} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm" />
+                    <label className="text-xs font-semibold text-slate-700">{tr("Free Hot Stone add-ons / month")}<input type="number" min="0" max="1" step="1" required value={loyaltySettings.membershipPlans.gold.freeHotStonePerMonth} onChange={(event) => setLoyaltySettings((current) => ({ ...current, membershipPlans: { ...current.membershipPlans, gold: { ...current.membershipPlans.gold, freeHotStonePerMonth: event.target.value } } }))} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm" />
                     </label>
                   </div>
                 </section>
@@ -10219,32 +10213,6 @@ function AdminPortal({
                   }} />
                   <span><strong>{tr("Collect patient health history during online booking")}</strong><span className="mt-1 block text-xs leading-5 text-slate-500">{tr("When off, the health history form is hidden from the customer booking page. Staff can still collect it from Patient History.")}</span></span>
                 </label>
-                {(() => {
-                  type Pkg = { name: string; duration: number; price: number; hotStonePrice: number };
-                  let packages: Pkg[] = [];
-                  try { packages = JSON.parse(businessProfile.packageCatalogue || '[]'); } catch { packages = []; }
-                  const save = (next: Pkg[]) => { setBusinessProfile((profile) => ({ ...profile, packageCatalogue: JSON.stringify(next) })); setBusinessProfileMessage(''); };
-                  const edit = (index: number, patch: Partial<Pkg>) => save(packages.map((item, i) => (i === index ? { ...item, ...patch } : item)));
-                  const cell = 'w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-sm';
-                  return (
-                    <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-                      <strong className="text-sm text-slate-800">{tr("Packages & prices")}</strong>
-                      <p className="mt-1 text-xs leading-5 text-slate-500">{tr("Packages offered when adding a package for a customer. Each package covers 4 sessions; the Hot Stone add-on price is added once per package.")}</p>
-                      <div className="mt-3 space-y-2">
-                        {packages.map((item, index) => (
-                          <div key={index} className="grid grid-cols-2 gap-2 sm:grid-cols-[2fr_1fr_1fr_1fr_auto] sm:items-end">
-                            <label className="col-span-2 text-xs font-semibold text-slate-600 sm:col-span-1">{tr("Package name")}<input className={cell} value={item.name} onChange={(event) => edit(index, { name: event.target.value })} /></label>
-                            <label className="text-xs font-semibold text-slate-600">{tr("Minutes")}<input type="number" min="15" step="15" className={cell} value={item.duration} onChange={(event) => edit(index, { duration: Number(event.target.value) })} /></label>
-                            <label className="text-xs font-semibold text-slate-600">{tr("Price ($)")}<input type="number" min="1" step="0.01" className={cell} value={item.price} onChange={(event) => edit(index, { price: Number(event.target.value) })} /></label>
-                            <label className="text-xs font-semibold text-slate-600">{tr("Hot Stone add-on ($)")}<input type="number" min="0" step="0.01" className={cell} value={item.hotStonePrice} onChange={(event) => edit(index, { hotStonePrice: Number(event.target.value) })} /></label>
-                            <button type="button" onClick={() => save(packages.filter((_, i) => i !== index))} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-bold text-red-700">{tr("Remove")}</button>
-                          </div>
-                        ))}
-                      </div>
-                      <button type="button" onClick={() => save([...packages, { name: 'Package: 60 min x 4 Sessions', duration: 60, price: 360, hotStonePrice: 40 }])} className="mt-3 rounded-lg border border-emerald-800 px-3 py-2 text-xs font-bold text-emerald-900">{tr("Add package")}</button>
-                    </div>
-                  );
-                })()}
                 <div className="flex flex-col-reverse gap-3 border-t border-slate-100 pt-5 sm:flex-row sm:items-center sm:justify-between">
                   <p className="inline-flex items-start gap-1.5 text-xs leading-5 text-slate-500"><Database className="mt-0.5 h-3.5 w-3.5 shrink-0" />{tr("Profile details are stored in your connected database and available when you sign in on another device.")}</p>
                   <button type="submit" disabled={isSavingBusinessProfile || !hasLoadedBusinessProfile} className="inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-950 px-5 py-3 text-sm font-bold text-white shadow-md shadow-emerald-950/10 transition hover:bg-emerald-800 disabled:cursor-wait disabled:opacity-60">
@@ -10538,8 +10506,9 @@ function AdminPortal({
               {receiptNotice && <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2.5 text-sm text-emerald-900">{tr(receiptNotice)}</div>}
               {(() => {
                 const booking = issuedReceipt?.booking || selectedCalendarEvent.booking;
-                const paidInFull = booking && (Number(booking.total) > 0 || Boolean(booking.receiptNumber) || Number(booking.manualBookingDiscount) > 0) && Number(booking.paidAmount) + 0.005 >= Number(booking.total);
-                const needsDetails = booking?.autoLinked && !booking.receiptNumber && (!booking.email || (!(Number(booking.total) > 0) && !(Number(booking.manualBookingDiscount) > 0)));
+                const fullyDiscountedGold = booking?.membershipType === 'gold' && Number(booking.membershipDiscountAmount) > 0;
+                const paidInFull = booking && (Number(booking.total) > 0 || Boolean(booking.receiptNumber) || Number(booking.manualBookingDiscount) > 0 || fullyDiscountedGold) && Number(booking.paidAmount) + 0.005 >= Number(booking.total);
+                const needsDetails = booking?.autoLinked && !booking.receiptNumber && (!booking.email || (!(Number(booking.total) > 0) && !(Number(booking.manualBookingDiscount) > 0) && !fullyDiscountedGold));
                 const goldMembershipRequested = Boolean(
                   booking?.intakeNotes?.includes('Gold membership requested;') ||
                   selectedCalendarEvent.booking?.intakeNotes?.includes('Gold membership requested;'),
@@ -10792,6 +10761,13 @@ function AdminPortal({
                       <div className="mt-2 flex justify-between text-sm font-bold text-slate-900"><span>{tr("Appointment total")}</span><span>${Number(booking.total || 0).toFixed(2)}</span></div>
                       <p className="mt-2 text-xs text-slate-500">{tr("Tax:")} {tr(bookingTaxTreatment(booking.serviceName, booking.paymentOption).label)}</p>
                     </div>
+                    {booking.id && ['owner', 'branch_manager', 'branch_receptionist'].includes(dashboardUser.role) && (
+                      <GoldAppointment key={booking.id} bookingId={booking.id} onChanged={async (updated) => {
+                        setSelectedCalendarEvent((current) => current?.booking?.id === booking.id ? { ...current, booking: { ...current.booking, ...updated } } : current);
+                        setBookings((current) => current.map((item) => item.id === booking.id ? { ...item, ...updated } : item));
+                        await Promise.all([loadCalendar(), loadBookingsFromBackend()]);
+                      }} />
+                    )}
                     {booking.id && (
                       <AppointmentCheckIn
                         key={`${booking.id}-${booking.checkedInAt || ''}`}

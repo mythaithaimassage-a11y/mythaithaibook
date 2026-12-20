@@ -1,8 +1,21 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { AVAILABLE_TIMES, BOOKING_DEPOSIT_AMOUNT, branchPaymentOptions, validateBranchPaymentOptions, bookingCategories, validateAppointmentTime, defaultBusinessHours, validateBusinessHours, branchAppointmentTimes, businessHoursForDate, dashboardAppointmentTimes, validateDashboardAppointmentTime } from '../lib/booking-options.js';
+import { AVAILABLE_TIMES, BOOKING_DEPOSIT_AMOUNT, branchPaymentOptions, validateBranchPaymentOptions, bookingCategories, isSessionPackageService, validateAppointmentTime, defaultBusinessHours, validateBusinessHours, branchAppointmentTimes, businessHoursForDate, dashboardAppointmentTimes, validateDashboardAppointmentTime } from '../lib/booking-options.js';
 import { emptyPatientHistory, validatePatientHistory, patientHistoryValues, HISTORY_CONDITION_FIELDS } from '../lib/patient-history.js';
 import { anatomicalBodyParts } from '../lib/body-map.js';
+
+test('prepaid session packages are excluded without removing single-visit couple services', () => {
+  for (const name of ['Package: 60 min x 4 Sessions', 'Pre-paid Package', 'Couple Package 4 sessions', 'Four visit plan - 4 visits', '60 x 4 massages', '10 sessions']) {
+    assert.equal(isSessionPackageService(name), true, name);
+  }
+  for (const name of ['Couple massage package', 'Thai Traditional Massage', 'Hot Stone Add-On']) {
+    assert.equal(isSessionPackageService(name), false, name);
+  }
+  assert.deepEqual(bookingCategories([
+    { name: 'Package: 60 min x 4 Sessions', category: 'Packages' },
+    { name: 'Couple massage package', category: 'Couple' },
+  ]), ['All', 'Couple']);
+});
 
 test('appointments start at 10 AM with every quarter-hour through 7 PM', () => {
   assert.equal(AVAILABLE_TIMES.length, 37);

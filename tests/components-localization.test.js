@@ -129,8 +129,8 @@ for (const [name, props, english, thai] of screens) {
     }
     if (name === 'BookingNote') assert.match(thaiHtml, /Keep this English note/);
     if (name === 'PackageTracking') {
-      assert.match(thaiHtml, /เลขอ้างอิงการซื้อที่ไม่ซ้ำ/);
-      assert.match(thaiHtml, /value="Package: 60 min x 4 Sessions"/);
+      assert.match(thaiHtml, /ยกเลิกบริการแพ็กเกจแล้ว/);
+      assert.doesNotMatch(englishHtml, /Register verified package|Deduct visit duration/);
     }
   });
 }
@@ -369,17 +369,16 @@ test('Wix booking review translates totals and confirmations while preserving st
   }
 });
 
-test('package balances, usage and deduction confirmation render localized templates', () => {
+test('historical package balances and usage render without deduction controls', () => {
   const pkg = {
     package_id: 'PKG1', customer_name: 'Alice', email: 'alice@example.com',
     package_name: 'Package: 60 min x 4 Sessions', duration_minutes: 60,
-    purchase_reference: 'Owner REF', purchase_date: '2026-10-01', remaining_sessions: 3, initial_remaining: 4,
+    purchase_reference: 'Owner REF', purchase_date: '2026-10-01', remaining_sessions: 3, remaining_minutes: 180, initial_remaining: 4, subtotal: 360, tax_rate: 0.13,
     usages: [{ bookingId: 'B1', remainingSessions: 3, allocatedTotal: 101.7 }],
   };
-  const output = html(harness('PackageTracking', 'th-TH', { 1: [pkg], 6: 'PKG1', 9: false }).render({ onViewBookings() {} }));
-  assert.match(output, /เหลือ 3 \/ 4 ครั้ง/);
-  assert.match(output, /B1 \| หัก 1 ครั้ง \| เหลือ 3 ครั้งหลังรับบริการ \| มูลค่าที่จัดสรร \$101.70/);
-  assert.match(output, /ฉันยืนยันว่ามีการรับบริการครั้งนี้จริง/);
+  const output = html(harness('PackageTracking', 'th-TH', { 0: [pkg], 6: 'PKG1', 7: false }).render({ onViewBookings() {} }));
+  assert.match(output, /B1 \| ใช้ไป 1 ครั้ง \| เหลือ 3 ครั้งหลังรับบริการ \| มูลค่าที่จัดสรร \$101.70/);
+  assert.doesNotMatch(output, /ฉันยืนยันว่ามีการรับบริการครั้งนี้จริง/);
   assert.match(output, /Owner REF/);
   assert.match(output, /Alice/);
   assert.match(output, /แพ็กเกจ: 60 นาที [x×] 4 ครั้ง - เหลือ 3 ครั้ง/);
@@ -406,18 +405,6 @@ test('Thai time options preserve original API values when a different time is se
   assert.match(html(updated), /value="02:15 PM" selected="">14:15 น\./);
   await find(updated, (node) => node.type === 'form').props.onSubmit({ preventDefault() {} });
   assert.equal(sent.time, '02:15 PM');
-});
-
-test('package matching bookings show Thai time but retain booking IDs and raw time data', () => {
-  const pkg = { package_id: 'PKG1', email: 'alice@example.com', customer_name: 'Alice', package_name: 'Custom package', duration_minutes: 60, remaining_sessions: 2.5, remaining_minutes: 150, initial_remaining: 4, usages: [] };
-  const booking = { id: 'B2', email: 'alice@example.com', serviceName: 'Thai Traditional Massage (90 min)', date: '2026-10-10', time: '02:15 PM', durationMinutes: 90, status: 'Confirmed', receiptNumber: '' };
-  const props = { onViewBookings() {} };
-  const output = html(harness('PackageTracking', 'th-TH', { 1: [pkg], 6: 'PKG1', 7: 'B2', 8: [booking], 9: false }).render(props));
-  assert.match(output, /value="B2" selected="">2026-10-10 14:15 น\. \| นวดไทยแผนโบราณ \(90 นาที\) \(90 นาที\) \| B2/);
-  assert.match(output, /จะหักเวลา 90 นาที \(เทียบเท่า 1\.5 ครั้ง\)/);
-  assert.equal(booking.time, '02:15 PM');
-  assert.equal(booking.status, 'Confirmed');
-  assert.match(output, /Custom package/);
 });
 
 test('known catalogue names and Wix statuses have meaningful Thai translations', () => {
@@ -463,16 +450,8 @@ test('persisted booking note success follows language changes without rewriting 
   assert.match(html(ui.render(props)), /Internal booking note saved for the clinic team/);
 });
 
-test('nested package result and unknown remaining count are core-compatible persisted descriptors', () => {
-  const notice = message('{result} {remaining} sessions remained after this visit. Receipt is now available in Events & bookings.', {
-    result: message('Already linked; no duplicate deduction.'), remaining: 3,
-  });
-  const ui = harness('PackageTracking', 'en-CA', { 12: notice });
+test('unknown remaining count is a core-compatible persisted descriptor', () => {
   const props = { onViewBookings() {} };
-  assert.match(html(ui.render(props)), /Already linked; no duplicate deduction/);
-  ui.setLocale('th-TH');
-  assert.match(html(ui.render(props)), /เชื่อมโยงไว้แล้ว ไม่มีการหักซ้ำ/);
-  assert.match(html(ui.render(props)), /เหลือ 3 ครั้ง/);
   const progress = message('Calendar: {synced} bookings synced in this run; {pending} remaining.', {
     synced: 2, pending: message('unknown'),
   });

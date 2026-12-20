@@ -1,4 +1,7 @@
 export const componentThai: Record<string, string> = {
+  'Packages are discontinued. Existing records are read-only; new registrations and deductions are unavailable.': 'ยกเลิกบริการแพ็กเกจแล้ว สามารถดูข้อมูลเดิมได้เท่านั้น ไม่สามารถลงทะเบียนหรือหักครั้งใหม่ได้',
+  'View history': 'ดูประวัติ',
+  'Unable to load packages.': 'ไม่สามารถโหลดข้อมูลแพ็กเกจได้',
   'Add package': 'เพิ่มแพ็กเกจ',
   'An email is required to add a package': 'ต้องมีอีเมลจึงจะเพิ่มแพ็กเกจได้',
   'Close': 'ปิด',

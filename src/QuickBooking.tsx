@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import { message, useTranslation, type TranslationMessage } from './localization';
-import { dashboardAppointmentTimes, type WeeklyBusinessHours } from '../lib/booking-options.js';
+import { dashboardAppointmentTimes, isSessionPackageService, type WeeklyBusinessHours } from '../lib/booking-options.js';
 import useTherapistAvailability from './useTherapistAvailability';
 import { validateBookingContact } from '../lib/booking-contact.js';
 import CustomerVisits, { type Visit } from './CustomerVisits';
@@ -28,7 +28,7 @@ type Props = {
 
 export default function QuickBooking(props: Props) {
   const { translate: tr, formatTime } = useTranslation();
-  const activeServices = props.services.filter((item) => item.active !== false);
+  const activeServices = props.services.filter((item) => item.active !== false && !isSessionPackageService(item.name));
   const couplePackages = activeServices.filter((item) => /couple/i.test(item.name) && [60, 90].includes(item.duration ?? 0));
   const singleServices = activeServices.filter((item) => !/couple/i.test(item.name));
   const baseServiceName = (value = '') => value.replace(/\s*\+\s*Hot Stone(?:\s*Add-?on)?/i, '').replace(/\s{2,}/g, ' ').trim().toLowerCase();

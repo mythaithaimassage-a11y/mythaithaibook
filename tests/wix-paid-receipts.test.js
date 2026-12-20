@@ -4,7 +4,7 @@ import { Readable } from 'node:stream';
 import { google } from 'googleapis';
 import { BigQuery } from '@google-cloud/bigquery';
 import { BOOKING_TABLE_FIELDS, LATER_BOOKING_COLUMNS } from '../lib/booking-schema.js';
-import { validatePackageRegistration } from '../lib/packages.js';
+import { preparePackageRedemption, validatePackageRegistration } from '../lib/packages.js';
 import { createDashboardChallengeStore, handleDashboardChallengeQuery, readDashboardOtp } from './helpers/dashboard-auth.js';
 
 test('reviewed Wix import produces paid records and actual receipt endpoint issues/emails taxable and exempt receipts', async (t) => {
@@ -256,18 +256,14 @@ test('reviewed Wix import produces paid records and actual receipt endpoint issu
     assert.equal(retry.data.receipt.number, receipt.number);
   }
   assert.equal(emails.length, 3);
-  assert.equal((await request('package-register', { confirmed: false })).code, 400);
+  assert.equal((await request('package-register', { confirmed: false })).code, 410);
   const packageForm = {
     email: 'test0@example.com', customerName: 'Test Client', packageName: 'Package: 90 min x 4 Sessions',
     purchaseReference: 'verified-package-001', purchaseDate: '2025-01-01',
     durationMinutes: 90, remainingSessions: 4, subtotal: 540, taxRate: 0.13, confirmed: true,
   };
   const expectedPackage = validatePackageRegistration(packageForm);
-  const registered = await request('package-register', packageForm);
-  assert.equal(registered.code, 200);
-  assert.equal(registered.data.package.package_id, expectedPackage.package_id);
-  assert.equal(registered.data.package.remaining_sessions, 4);
-  assert.equal((await request('package-register', packageForm)).data.package.remaining_sessions, 4);
+  assert.equal((await request('package-register', packageForm)).code, 410);
   const packageBooking = {
     ...[...records.values()].find((record) => record.service_name === services[0].name),
     booking_id: 'WIX-package-visit', service_name: 'Package: 90 min x 4 Sessions',
@@ -277,14 +273,14 @@ test('reviewed Wix import produces paid records and actual receipt endpoint issu
   records.set(packageBooking.booking_id, packageBooking);
   const unlinked = await request('issue-receipt', { bookingId: packageBooking.booking_id });
   assert.equal(unlinked.code, 409);
-  const linked = await request('package-redeem', { packageId: expectedPackage.package_id, bookingId: packageBooking.booking_id });
-  assert.equal(linked.code, 200, JSON.stringify(linked.data));
-  assert.equal(linked.data.usage.remainingSessions, 3);
+  assert.equal((await request('package-redeem', { packageId: expectedPackage.package_id, bookingId: packageBooking.booking_id })).code, 410);
+  const historicalLink = preparePackageRedemption(expectedPackage, packageBooking, { completed: true });
+  Object.assign(packageBooking, { intake_notes: historicalLink.notes, status_notes: historicalLink.statusNotes,
+    total: historicalLink.total, paid_amount: historicalLink.total });
+  packages.set(expectedPackage.package_id, { ...expectedPackage, remaining_sessions: historicalLink.remaining,
+    remaining_minutes: historicalLink.remainingMinutes, usages_json: historicalLink.usages });
   assert.equal(packageBooking.total, 152.55);
-  const retryLink = await request('package-redeem', { packageId: expectedPackage.package_id, bookingId: packageBooking.booking_id });
-  assert.equal(retryLink.data.alreadyLinked, true);
   assert.equal(packages.get(expectedPackage.package_id).remaining_sessions, 3);
-  assert.equal((await request('package-register', packageForm)).data.package.remaining_sessions, 3, 'Registration retries cannot top up');
   const issued = await request('issue-receipt', { bookingId: packageBooking.booking_id });
   assert.equal(issued.code, 200);
   assert.equal(issued.data.receipt.subtotal, 135);
