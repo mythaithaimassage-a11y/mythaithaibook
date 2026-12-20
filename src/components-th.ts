@@ -579,6 +579,7 @@ export const componentThai: Record<string, string> = {
   'Open full customer dashboard': 'เปิดแดชบอร์ดลูกค้าแบบเต็ม',
   'Enroll in Gold program': 'สมัครโปรแกรมสมาชิกโกลด์',
   'Scan physical Gold card': 'สแกนบัตรโกลด์จริง',
+  'A digital Gold card will be assigned automatically; no physical card scan is needed.': 'ระบบจะกำหนดบัตรโกลด์ดิจิทัลให้อัตโนมัติ โดยไม่ต้องสแกนบัตรจริง',
   'Scan the physical Gold card': 'สแกนบัตรโกลด์จริง',
   'Gold card camera preview': 'ภาพจากกล้องสำหรับสแกนบัตรโกลด์',
   'Point the rear camera at the QR code on the card.': 'หันกล้องหลังไปที่คิวอาร์โค้ดบนบัตร',

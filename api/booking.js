@@ -1535,6 +1535,31 @@ async function claimLoyaltyGoldCard(token, email, claimedAt) {
   return Number(metadata.statistics?.query?.numDmlAffectedRows) === 1;
 }
 
+async function claimUnassignedGoldCard(token, email, claimedAt) {
+  const bigquery = getBigQueryClient();
+  const [job] = await bigquery.createQueryJob({
+    query: `UPDATE ${loyaltyTableRef('LoyaltyGoldCards')}
+      SET claimed_at = @claimed_at, member_email = @email, status = 'active'
+      WHERE token = @token AND claimed_at = '' AND member_email = ''
+        AND (status = 'unassigned' OR status = '')`,
+    params: { token, email, claimed_at: claimedAt },
+  });
+  await job.getQueryResults();
+  const [metadata] = await job.getMetadata();
+  return Number(metadata.statistics?.query?.numDmlAffectedRows) === 1;
+}
+
+async function assignAvailableGoldCard(rows, email, claimedAt) {
+  for (const row of rows) {
+    if (!row[0] || !/^[A-Za-z0-9_-]{43}$/.test(row[1] || '') || row[3] || row[4] ||
+        !['', 'unassigned'].includes(row[5] || '')) continue;
+    if (await claimUnassignedGoldCard(row[1], email, claimedAt)) {
+      return { cardId: row[0], token: row[1] };
+    }
+  }
+  return null;
+}
+
 function createUniqueGoldCard(existingIds, existingTokens, createdAt) {
   let cardId = '';
   do {
@@ -5490,8 +5515,9 @@ export default async function handler(req, res) {
       if (dashboardSession?.role !== 'owner') {
         const isScannedGoldCardClaim = req.body?.membershipType === 'gold' &&
           /^[A-Za-z0-9_-]{43}$/.test(String(req.body?.goldCardToken || '').trim());
-        if (!dashboardSession || !['branch_manager', 'branch_receptionist'].includes(dashboardSession.role) || !isScannedGoldCardClaim) {
-          return res.status(dashboardSession ? 403 : 401).json({ message: dashboardSession ? 'Owner role required unless claiming a scanned Gold card.' : 'Dashboard sign-in required' });
+        const isAutomaticGoldCardClaim = req.body?.membershipType === 'gold' && req.body?.autoAssignGoldCard === true;
+        if (!dashboardSession || !['branch_manager', 'branch_receptionist'].includes(dashboardSession.role) || !(isScannedGoldCardClaim || isAutomaticGoldCardClaim)) {
+          return res.status(dashboardSession ? 403 : 401).json({ message: dashboardSession ? 'Owner role required unless assigning a Gold card.' : 'Dashboard sign-in required' });
         }
       }
     }
@@ -7434,11 +7460,15 @@ export default async function handler(req, res) {
       const initialTopUpPaid = req.body?.initialTopUpPaid === true;
       const isPrimaryOwner = membershipType === 'platinum' && req.body?.isPrimaryOwner === true;
       const goldCardToken = String(req.body?.goldCardToken || '').trim();
+      const autoAssignGoldCard = req.body?.autoAssignGoldCard === true;
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !name || !['regular', 'gold', 'platinum', 'silver'].includes(membershipType)) {
         return res.status(400).json({ message: 'Enter a valid email, member name, and membership type.' });
       }
       if (goldCardToken && (membershipType !== 'gold' || !/^[A-Za-z0-9_-]{43}$/.test(goldCardToken))) {
         return res.status(400).json({ message: 'A Gold card can only be assigned to a Gold member.' });
+      }
+      if (autoAssignGoldCard && (membershipType !== 'gold' || goldCardToken)) {
+        return res.status(400).json({ message: 'Choose either automatic Gold card assignment or a specific Gold card.' });
       }
       if (['silver', 'platinum'].includes(membershipType) && !organization) {
         return res.status(400).json({ message: 'Enter the company name for a corporate member.' });
@@ -7489,7 +7519,7 @@ export default async function handler(req, res) {
       const membersResult = await bqLoyaltyValuesGet('LoyaltyMembers!A:L');
       const rows = membersResult.data.values || [];
       const existingIndex = rows.findIndex((row, index) => index > 0 && normalizeLoyaltyEmail(row[0]) === email);
-      if (goldCardToken && existingIndex >= 1 && !['regular', 'gold'].includes(String(rows[existingIndex][5] || '').toLowerCase())) {
+      if ((goldCardToken || autoAssignGoldCard) && existingIndex >= 1 && !['regular', 'gold'].includes(String(rows[existingIndex][5] || '').toLowerCase())) {
         return res.status(409).json({ message: 'This email is already enrolled in another membership. Contact the clinic before linking a Gold card.' });
       }
       if (membershipType === 'platinum' && !companyContactEmail) {
@@ -7556,12 +7586,15 @@ export default async function handler(req, res) {
           if (existingCard) {
             assignedGoldCard = { cardId: existingCard[0], token: existingCard[1] };
           } else {
-            const existingIds = new Set(goldCardRows.slice(1).map((row) => row[0]).filter(Boolean));
-            const existingTokens = new Set(goldCardRows.slice(1).map((row) => row[1]).filter(Boolean));
-            assignedGoldCard = createUniqueGoldCard(existingIds, existingTokens, now);
-            await bqLoyaltyValuesAppend('LoyaltyGoldCards!A:F', [[
-              assignedGoldCard.cardId, assignedGoldCard.token, now, now, email, 'active',
-            ]]);
+            if (autoAssignGoldCard) assignedGoldCard = await assignAvailableGoldCard(goldCardRows.slice(1), email, now);
+            if (!assignedGoldCard) {
+              const existingIds = new Set(goldCardRows.slice(1).map((row) => row[0]).filter(Boolean));
+              const existingTokens = new Set(goldCardRows.slice(1).map((row) => row[1]).filter(Boolean));
+              assignedGoldCard = createUniqueGoldCard(existingIds, existingTokens, now);
+              await bqLoyaltyValuesAppend('LoyaltyGoldCards!A:F', [[
+                assignedGoldCard.cardId, assignedGoldCard.token, now, now, email, 'active',
+              ]]);
+            }
           }
         }
         member.goldCardId = assignedGoldCard.cardId;

@@ -4,6 +4,8 @@ import { createRequire } from 'node:module';
 import test from 'node:test';
 import vm from 'node:vm';
 import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import jsQR from 'jsqr';
 import ts from 'typescript';
 
 const require = createRequire(import.meta.url);
@@ -98,31 +100,135 @@ test('Gold enrollment shortcut is an accessible icon button', () => {
   assert.equal(h.states.get(1), true);
 });
 
-test('enrollment sends the scanned card token and blocks submitting while scanning', async () => {
+test('calendar enrollment requests an automatically assigned card without scanning', async () => {
   let request;
   let enrolled;
   const h = harness('EnrollGold.tsx', {
-    states: { 0: false, 1: true, 7: true },
+    states: { 0: false, 1: true },
     fetch: async (url, options) => {
       request = { url, body: JSON.parse(options.body) };
       return { ok: true, json: async () => ({ emailSent: true }) };
     },
   });
   const props = { name: 'Member', email: 'member@example.com', phone: '123', onEnrolled: (data) => { enrolled = data; } };
-  let tree = h.render(props);
-  let form = find(tree, (item) => item.type === 'form');
-  await form.props.onSubmit({ preventDefault() {} });
-  assert.equal(request, undefined);
-  const scanner = find(tree, (item) => typeof item.type === 'function' && item.props.onSelect);
-  scanner.props.onSelect({ cardId: 'MTT-123', token });
-  tree = h.render(props);
-  form = find(tree, (item) => item.type === 'form');
+  const tree = h.render(props);
+  assert.equal(find(tree, (item) => typeof item.type === 'function' && item.props.onSelect), undefined);
+  const form = find(tree, (item) => item.type === 'form');
   await form.props.onSubmit({ preventDefault() {} });
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(request.url, '/api/booking?view=loyalty-member');
-  assert.equal(request.body.goldCardToken, token);
+  assert.equal(request.body.autoAssignGoldCard, true);
+  assert.equal(request.body.goldCardToken, undefined);
   assert.equal(request.body.email, 'member@example.com');
   assert.equal(enrolled.emailSent, true);
+});
+
+test('automatic assignment skips unavailable cards and retries a concurrent claim', async () => {
+  const api = readFileSync(new URL('../api/booking.js', import.meta.url), 'utf8');
+  const start = api.indexOf('async function assignAvailableGoldCard(');
+  const end = api.indexOf('function createUniqueGoldCard(', start);
+  const claimed = [];
+  const assign = vm.runInNewContext(`${api.slice(start, end)}\nassignAvailableGoldCard`, {
+    claimUnassignedGoldCard: async (value) => { claimed.push(value); return value === 'C'.repeat(43); },
+  });
+  const rows = [
+    ['lost', 'L'.repeat(43), '', '', '', 'lost'],
+    ['claimed', 'X'.repeat(43), '', 'yesterday', 'x@example.com', 'active'],
+    ['invalid', 'bad', '', '', '', 'unassigned'],
+    ['race', 'B'.repeat(43), '', '', '', 'unassigned'],
+    ['available', 'C'.repeat(43), '', '', '', 'unassigned'],
+  ];
+  const result = await assign(rows, 'member@example.com', 'now');
+  assert.equal(result.cardId, 'available');
+  assert.deepEqual(claimed, ['B'.repeat(43), 'C'.repeat(43)]);
+  assert.equal(await assign(rows.slice(0, 3), 'member@example.com', 'now'), null);
+});
+
+test('unassigned card claim checks current status atomically', async () => {
+  const api = readFileSync(new URL('../api/booking.js', import.meta.url), 'utf8');
+  const start = api.indexOf('async function claimUnassignedGoldCard(');
+  const end = api.indexOf('async function assignAvailableGoldCard(', start);
+  let query;
+  const claim = vm.runInNewContext(`${api.slice(start, end)}\nclaimUnassignedGoldCard`, {
+    loyaltyTableRef: () => '`cards`',
+    getBigQueryClient: () => ({ createQueryJob: async (options) => {
+      query = options;
+      return [{ getQueryResults: async () => {}, getMetadata: async () => [{ statistics: { query: { numDmlAffectedRows: '0' } } }] }];
+    } }),
+  });
+  assert.equal(await claim(token, 'member@example.com', 'now'), false);
+  assert.match(query.query, /claimed_at = '' AND member_email = ''/);
+  assert.match(query.query, /status = 'unassigned' OR status = ''/);
+  assert.equal(query.params.token, token);
+});
+
+test('automatic Gold assignment requires an authorized staff session', () => {
+  const api = readFileSync(new URL('../api/booking.js', import.meta.url), 'utf8');
+  const start = api.indexOf("    if (view === 'loyalty-member' && req.method === 'POST') {");
+  const end = api.indexOf("    if (\n      view === 'dashboard-users'", start);
+  const gate = api.slice(start, end);
+  for (const [role, membershipType, expected] of [
+    [null, 'gold', 401], ['therapist', 'gold', 403], ['branch_manager', 'gold', 200],
+    ['branch_receptionist', 'gold', 200], ['branch_manager', 'platinum', 403], ['owner', 'gold', 200],
+  ]) {
+    const run = vm.runInNewContext(`(() => { ${gate} return 200; })`, {
+      view: 'loyalty-member', req: { method: 'POST', body: { membershipType, autoAssignGoldCard: true } },
+      dashboardSession: role ? { role } : null,
+      res: { setHeader() {}, status(code) { return { json() { return code; } }; } },
+    });
+    assert.equal(run(), expected);
+  }
+});
+
+test('automatic enrollment uses an available card, reuses an existing card, or creates one', async () => {
+  const api = readFileSync(new URL('../api/booking.js', import.meta.url), 'utf8');
+  const start = api.indexOf('      let assignedGoldCard = null;');
+  const end = api.indexOf("      if (membershipType === 'platinum' && isPrimaryOwner)", start);
+  for (const scenario of ['available', 'existing', 'empty']) {
+    const calls = [];
+    const rows = scenario === 'existing' ? [['existing', token, '', 'now', 'member@example.com', 'active']] : [];
+    const assign = vm.runInNewContext(`(async () => { ${api.slice(start, end)} return assignedGoldCard; })`, {
+      membershipType: 'gold', goldCardToken: '', autoAssignGoldCard: true,
+      goldCardRows: [['header'], ...rows], email: 'member@example.com', now: 'now', member: {}, req: {},
+      normalizeLoyaltyEmail: (value) => value || '',
+      assignAvailableGoldCard: async () => { calls.push('claim'); return scenario === 'available' ? { cardId: 'available', token } : null; },
+      createUniqueGoldCard: () => { calls.push('generate'); return { cardId: 'new', token }; },
+      bqLoyaltyValuesAppend: async () => { calls.push('append'); },
+      getGoldCardUrl: (_req, value) => `https://example.com/card/${value}`,
+    });
+    const result = await assign();
+    assert.equal(result.cardId, { available: 'available', existing: 'existing', empty: 'new' }[scenario]);
+    assert.deepEqual(calls, { available: ['claim'], existing: [], empty: ['claim', 'generate', 'append'] }[scenario]);
+  }
+});
+
+test('digital card QR decodes to its own card URL', () => {
+  const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  const qr = app.match(/<QRCodeSVG value=\{`[^`]+`\} size=\{192\} marginSize=\{4\} title="Gold card QR code" \/>/);
+  assert.ok(qr);
+  const source = `export default function CardQr({ token }) { return (${qr[0]}); }`;
+  const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
+  const module = { exports: {} };
+  vm.runInNewContext(compiled, {
+    exports: module.exports, require, QRCodeSVG: require('qrcode.react').QRCodeSVG,
+    window: { location: { origin: 'https://example.com' } }, encodeURIComponent,
+  });
+  const html = renderToStaticMarkup(React.createElement(module.exports.default, { token }));
+  const size = Number(html.match(/viewBox="0 0 (\d+) \d+"/)[1]);
+  const path = html.match(/fill="#000000" d="([^"]+)"/)[1];
+  const scale = 5;
+  const width = size * scale;
+  const pixels = new Uint8ClampedArray(width * width * 4).fill(255);
+  for (const match of path.matchAll(/M(\d+)[ ,](\d+)\s*h(\d+)v1H\d+z/g)) {
+    const [, x, y, length] = match.map(Number);
+    for (let py = y * scale; py < (y + 1) * scale; py += 1) {
+      for (let px = x * scale; px < (x + length) * scale; px += 1) {
+        const index = (py * width + px) * 4;
+        pixels[index] = pixels[index + 1] = pixels[index + 2] = 0;
+      }
+    }
+  }
+  assert.equal(jsQR(pixels, width, width)?.data, `https://example.com/card/${token}`);
 });
 
 test('card lookup accepts only an unassigned card for signed-in staff', async () => {

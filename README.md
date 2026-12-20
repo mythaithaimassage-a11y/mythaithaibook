@@ -917,6 +917,14 @@ booking, loyalty, payment, patient, contact or campaign tables.
 
 ## Loyalty program tables in BigQuery
 
+The calendar's Gold enrollment shortcut automatically assigns an unassigned
+Gold card URL, or creates a new digital card if none is available. Previously
+printed physical cards using an assigned URL will open that member's card.
+The welcome email links to the digital card, where the member can show a QR
+code to staff; staff must sign in to see contact details. Card links and QR
+codes should be kept private because they also allow access to rewards and
+booking features. Staff can alternatively find the member by email.
+
 The loyalty settings, members, ledger, and company registrations live in the
 same BigQuery dataset, in `loyalty_settings`, `loyalty_members`,
 `loyalty_ledger`, and `loyalty_companies` (override with the

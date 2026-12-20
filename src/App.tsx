@@ -16,6 +16,7 @@ import {
   Megaphone, ReceiptText, Download, Eye, MousePointerClick, Upload, Crown, Star, CalendarX, CalendarOff, Ban, Copy, UserCheck, Bell, RotateCcw, ExternalLink, UserPlus, Building2, ScanLine
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
+import { QRCodeSVG } from 'qrcode.react';
 import WixContacts from './WixContacts';
 import WixBookings from './WixBookings';
 import PackageTracking from './PackageTracking';
@@ -2638,6 +2639,10 @@ function GoldCardPortal({ token, branches, services, therapists, sheetsWebhookUr
 
           {!isLoading && card?.status === 'active' && (
             <div className="space-y-5">
+              <div className="flex flex-col items-center rounded-2xl border border-slate-200 p-4 text-center">
+                {typeof window !== 'undefined' && <QRCodeSVG value={`${window.location.origin}/card/${encodeURIComponent(token)}`} size={192} marginSize={4} title="Gold card QR code" />}
+                <p className="mt-2 text-xs text-slate-600">Show this code to staff. Staff must be signed in to see member details.</p>
+              </div>
               <div className="rounded-2xl bg-indigo-50 p-5">
                 <p className="text-xs font-semibold uppercase tracking-wide text-indigo-700">Standard Rewards points</p>
                 <p className="mt-1 text-4xl font-extrabold tabular-nums text-indigo-950">{(rewards?.pointsBalance || 0).toLocaleString()}</p>
