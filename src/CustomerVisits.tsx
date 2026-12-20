@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
+import { CalendarPlus, Download, FileDown, Mail, PackagePlus, PackageCheck, RotateCcw } from 'lucide-react';
 import { useTranslation } from './localization';
 import QuickPackage, { type CustomerPackage } from './QuickPackage';
+import ResponsiveTable from './ResponsiveTable';
 
 export type Visit = {
   bookingId: string; branchName: string; serviceName: string; therapistName: string; date: string; time: string;
@@ -136,8 +138,8 @@ export default function CustomerVisits({ customerName = '', email, phone, onPrin
   const visits = data?.statement.visits || [];
   const usablePackages = packages.filter((item) => item.remaining_minutes > 0);
   const last = visits[0];
-  const button = 'rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-[11px] font-bold text-stone-700 shadow-sm hover:bg-stone-50 disabled:opacity-50';
-  const primary = 'rounded-lg bg-emerald-800 px-2.5 py-1.5 text-[11px] font-bold text-white shadow-sm hover:bg-emerald-900 disabled:opacity-50';
+  const button = 'inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg border border-stone-300 bg-white p-2 text-stone-700 shadow-sm hover:bg-stone-50 disabled:opacity-50';
+  const primary = 'inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg bg-emerald-800 p-2 text-white shadow-sm hover:bg-emerald-900 disabled:opacity-50';
   const packageVisits = visits.filter((visit) => visit.package).length;
 
   return (
@@ -148,11 +150,11 @@ export default function CustomerVisits({ customerName = '', email, phone, onPrin
           {last && <p className="mt-1 text-xs text-stone-600">{tr('Last visit')}: <strong>{last.date}</strong> {formatTime(last.time)} · {tr(last.serviceName)} · {last.therapistName || tr('Therapist not assigned')}</p>}
         </div>
         <div className="flex flex-wrap gap-2">
-          {onBookAgain && last && <button type="button" className={primary} onClick={() => onBookAgain(last)}>{tr('Book again')}</button>}
-          <button type="button" className={button} disabled={!visits.length || Boolean(busy)} onClick={downloadAll}>{tr('Download all visits')}</button>
-          <button type="button" className={button} disabled={!visits.length || Boolean(busy)} onClick={downloadPdf}>{tr('Download PDF')}</button>
-          <button type="button" className={button} disabled={!email} title={email ? undefined : tr('An email is required to add a package')} onClick={() => setAddingPackage(true)}>{tr('Add package')}</button>
-          <button type="button" className={button} disabled={!visits.length || !email || Boolean(busy)} title={email ? undefined : tr('No email on file')} onClick={() => void emailAll()}>{busy === 'all' ? tr('Sending...') : tr('Email all visits')}</button>
+          {onBookAgain && last && <button type="button" className={primary} title={tr('Book again')} aria-label={tr('Book again')} onClick={() => onBookAgain(last)}><CalendarPlus className="h-4 w-4" /></button>}
+          <button type="button" className={button} title={tr('Download all visits')} aria-label={tr('Download all visits')} disabled={!visits.length || Boolean(busy)} onClick={downloadAll}><Download className="h-4 w-4" /></button>
+          <button type="button" className={button} title={tr('Download PDF')} aria-label={tr('Download PDF')} disabled={!visits.length || Boolean(busy)} onClick={downloadPdf}><FileDown className="h-4 w-4" /></button>
+          <button type="button" className={button} disabled={!email} title={tr(email ? 'Add package' : 'An email is required to add a package')} aria-label={tr('Add package')} onClick={() => setAddingPackage(true)}><PackagePlus className="h-4 w-4" /></button>
+          <button type="button" className={button} disabled={!visits.length || !email || Boolean(busy)} title={tr(email ? 'Email all visits' : 'No email on file')} aria-label={tr(busy === 'all' ? 'Sending...' : 'Email all visits')} onClick={() => void emailAll()}><Mail className="h-4 w-4" /></button>
         </div>
       </div>
       {packages.length > 0 && <div className="flex flex-wrap gap-2 text-[11px]">{packages.map((item) => <span key={item.package_id} className="rounded-full bg-white px-2.5 py-1 font-semibold text-emerald-900 ring-1 ring-emerald-200">{tr(item.package_name)} · {item.remaining_minutes} {tr('min left')}</span>)}</div>}
@@ -162,7 +164,7 @@ export default function CustomerVisits({ customerName = '', email, phone, onPrin
       {!loading && data && !visits.length && <p className="text-xs text-stone-500">{tr('No previous visits found for this customer.')}</p>}
       {visits.length > 0 && <>
         <div className="max-h-80 overflow-auto rounded-xl border border-stone-200 bg-white">
-          <table className="w-full text-left text-xs">
+          <ResponsiveTable className="w-full text-left text-xs">
             <thead className="sticky top-0 bg-emerald-800 text-[10px] uppercase tracking-wide text-white"><tr>{['Date', 'Service', 'Therapist', 'Amount', 'Paid', 'Receipt'].map((label) => <th key={label} className="p-2">{tr(label)}</th>)}</tr></thead>
             <tbody>{visits.map((visit) => (
               <tr key={visit.bookingId} className={`border-t border-stone-100 align-top odd:bg-white even:bg-stone-50/70 ${visit.package ? 'border-l-4 border-l-emerald-500' : ''}`}>
@@ -172,18 +174,18 @@ export default function CustomerVisits({ customerName = '', email, phone, onPrin
                 <td className="p-2 whitespace-nowrap font-semibold">{money(visit.total)}</td>
                 <td className={`p-2 whitespace-nowrap font-semibold ${visit.paid > 0 ? 'text-emerald-800' : 'text-stone-400'}`}>{money(visit.paid)}</td>
                 <td className="p-2"><div className="flex flex-wrap gap-1">
-                  {onBookAgain && <button type="button" className={button} onClick={() => onBookAgain(visit)}>{tr('Book again')}</button>}
-                  <button type="button" className={button} disabled={Boolean(busy)} onClick={() => void individual(visit, false)}>{visit.receiptNumber ? tr('Download') : tr('Issue & download')}</button>
-                  <button type="button" className={button} disabled={Boolean(busy) || !email} onClick={() => void individual(visit, true)}>{tr('Email')}</button>
-                  {!visit.receiptNumber && /confirmed|completed/i.test(visit.status) && usablePackages.length > 0 && <button type="button" className={button} disabled={Boolean(busy)} onClick={() => setLinking({ bookingId: visit.bookingId, packageId: usablePackages[0].package_id })}>{tr('Use package')}</button>}
+                  {onBookAgain && <button type="button" className={button} title={tr('Book again')} aria-label={tr('Book again')} onClick={() => onBookAgain(visit)}><RotateCcw className="h-4 w-4" /></button>}
+                  <button type="button" className={button} title={tr(visit.receiptNumber ? 'Download' : 'Issue & download')} aria-label={tr(visit.receiptNumber ? 'Download' : 'Issue & download')} disabled={Boolean(busy)} onClick={() => void individual(visit, false)}><FileDown className="h-4 w-4" /></button>
+                  <button type="button" className={button} title={tr('Email')} aria-label={tr('Email')} disabled={Boolean(busy) || !email} onClick={() => void individual(visit, true)}><Mail className="h-4 w-4" /></button>
+                  {!visit.receiptNumber && /confirmed|completed/i.test(visit.status) && usablePackages.length > 0 && <button type="button" className={button} title={tr('Use package')} aria-label={tr('Use package')} disabled={Boolean(busy)} onClick={() => setLinking({ bookingId: visit.bookingId, packageId: usablePackages[0].package_id })}><PackageCheck className="h-4 w-4" /></button>}
                 </div>
                 {linking?.bookingId === visit.bookingId && <div className="mt-2 flex flex-wrap items-center gap-1">
                   <select value={linking.packageId} onChange={(event) => setLinking({ bookingId: visit.bookingId, packageId: event.target.value })} className="rounded-lg border border-stone-300 px-2 py-1 text-[11px]">{usablePackages.map((item) => <option key={item.package_id} value={item.package_id}>{tr(item.package_name)} ({item.remaining_minutes} {tr('min left')})</option>)}</select>
                   <button type="button" className="rounded-lg bg-emerald-800 px-2.5 py-1.5 text-[11px] font-bold text-white disabled:opacity-50" disabled={Boolean(busy)} onClick={() => void usePackage(visit, linking.packageId)}>{tr('Deduct')} {visit.durationMinutes} {tr('min')}</button>
-                  <button type="button" className={button} onClick={() => setLinking(null)}>{tr('Cancel')}</button>
+                  <button type="button" className="rounded-lg border border-stone-300 bg-white px-2.5 py-1.5 text-[11px] font-bold text-stone-700" onClick={() => setLinking(null)}>{tr('Cancel')}</button>
                 </div>}</td>
               </tr>))}</tbody>
-          </table>
+          </ResponsiveTable>
         </div>
         <div className="grid grid-cols-2 gap-2 text-center sm:grid-cols-4">
           {[[tr('Visits'), String(visits.length)], [tr('Package sessions'), String(packageVisits)], [tr('Total'), money(data!.statement.totalAmount)], [tr('Paid'), money(data!.statement.totalPaid)]].map(([label, value]) => <div key={label} className="rounded-xl bg-emerald-50 px-2 py-2"><div className="text-[10px] font-bold uppercase tracking-wide text-emerald-800">{label}</div><div className="text-sm font-extrabold text-emerald-950">{value}</div></div>)}

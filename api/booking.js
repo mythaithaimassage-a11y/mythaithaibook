@@ -7495,6 +7495,7 @@ export default async function handler(req, res) {
           String(row[6] || '').trim().toLowerCase() === organization.toLowerCase() &&
           row[9],
         )?.[9]);
+        if (!companyContactEmail && isPrimaryOwner) companyContactEmail = email;
       }
       if (membershipType === 'platinum' && initialTopUpPaid && !isPrimaryOwner) {
         const existingPrimary = rows.slice(1).find((row) =>

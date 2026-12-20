@@ -956,6 +956,45 @@ test('populated reports, loyalty summaries and campaign statuses use Thai rather
   assert.doesNotMatch(ads, />enabled<|>Ad spend</);
 });
 
+test('Platinum loyalty actions are compact and enrollment makes payment explicit', () => {
+  const member = {
+    name: 'Company Contact', email: 'contact@example.com', membershipType: 'platinum',
+    organization: 'Example Company', companyContactEmail: 'contact@example.com', isPrimaryContact: true,
+    membershipActive: false, prepaidHoursBalance: 0, pointsBalance: 0, lifetimePoints: 0, transactions: [],
+  };
+  const dashboard = { summary: { members: 1, availablePoints: 0, pendingVisits: 0 }, members: [member], eligibleBookings: [], transactions: [] };
+  const form = { name: '', email: '', phone: '', membershipType: 'platinum', organization: '', companyId: '', companyContactEmail: '', paidThrough: '', initialTopUpPaid: false, isPrimaryOwner: false };
+  const employeeHtml = render('loyalty', 'en', { loyaltyDashboard: dashboard, newLoyaltyMember: form });
+  assert.match(employeeHtml, /href="#loyalty-members"/);
+  assert.match(employeeHtml, /<summary[^>]*>Program settings<\/summary>/);
+  for (const action of ['Record top-up', 'Copy portal link', 'Copy employee signup link', 'Remove member', 'Remove company']) {
+    assert.match(employeeHtml, new RegExp(`title="${action}" aria-label="${action}"`));
+  }
+  assert.doesNotMatch(employeeHtml, /Payment confirmed:/);
+  const primaryHtml = render('loyalty', 'en', { loyaltyDashboard: dashboard, newLoyaltyMember: { ...form, isPrimaryOwner: true } });
+  assert.match(primaryHtml, /Payment confirmed:/);
+  assert.match(primaryHtml, /Uses the existing company contact, or this member&#x27;s email for a new company\./);
+  assert.match(source, /body: JSON\.stringify\(newLoyaltyMember\)/);
+});
+
+test('Platinum enrollment preserves the existing company contact before defaulting to the owner', () => {
+  const api = readFileSync(new URL('../api/booking.js', import.meta.url), 'utf8');
+  const start = api.indexOf("      if (membershipType === 'platinum' && !companyContactEmail) {");
+  const end = api.indexOf("      if (membershipType === 'platinum' && initialTopUpPaid", start);
+  assert.ok(start >= 0 && end > start);
+  const resolveContact = (options) => vm.runInNewContext(`${api.slice(start, end)}\ncompanyContactEmail`, {
+    membershipType: 'platinum', companyContactEmail: '', organization: 'Example Company',
+    rows: [['header'], ['old@example.com', '', '', '', '', 'platinum', 'Example Company', '', '', 'office@example.com']],
+    email: 'owner@example.com', isPrimaryOwner: true,
+    normalizeLoyaltyEmail: (value) => String(value || '').trim().toLowerCase(),
+    ...options,
+  });
+  assert.equal(resolveContact({}), 'office@example.com');
+  assert.equal(resolveContact({ rows: [['header']] }), 'owner@example.com');
+  assert.equal(resolveContact({ companyContactEmail: 'different@example.com' }), 'different@example.com');
+  assert.equal(resolveContact({ rows: [['header']], isPrimaryOwner: false }), '');
+});
+
 test('nested saved notices re-render in either language without translating customer identifiers', () => {
   const notice = message('{value0}{value1}{value2}', {
     value0: message('{value0} points awarded to {value1}', { value0: 50, value1: 'Jane English' }),
