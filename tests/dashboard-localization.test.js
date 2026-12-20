@@ -1350,7 +1350,7 @@ test('plan filters and member management lead to existing confirmation dialogs',
   assert.equal(values.loyaltyView, 'overview');
 });
 
-test('Gold and Platinum onboarding use separate dialogs and Gold offers card scanning', () => {
+test('Gold onboarding explains automatic digital cards in both languages', () => {
   const dashboard = { summary: { members: 0, availablePoints: 0, pendingVisits: 0 }, members: [], eligibleBookings: [], transactions: [] };
   const closed = render('loyalty', 'en', { loyaltyDashboard: dashboard });
   assert.match(closed, /Enroll Gold/);
@@ -1359,49 +1359,45 @@ test('Gold and Platinum onboarding use separate dialogs and Gold offers card sca
 
   const gold = render('loyalty', 'en', { loyaltyDashboard: dashboard, loyaltyOnboardingType: 'gold' });
   assert.match(gold, /<dialog[^>]*aria-labelledby="loyalty-onboarding-title"/);
-  assert.match(gold, /Scan physical Gold card/);
+  assert.match(gold, /A digital Gold card will be assigned automatically; no physical card scan is needed\./);
+  assert.match(gold, /The customer is emailed their Gold membership details and digital card\./);
+  assert.doesNotMatch(gold, /Scan physical Gold card/);
   assert.doesNotMatch(gold, /Company registration\/contact email/);
   assert.doesNotMatch(gold, /<select[^>]*>\s*<option[^>]*>Standard/);
 
-  const scanned = render('loyalty', 'en', { loyaltyDashboard: dashboard, loyaltyOnboardingType: 'gold', loyaltySelectedCard: { cardId: 'MTT-123', token: 'test-token' } });
-  assert.match(scanned, /Physical card ready: MTT-123/);
-  assert.match(scanned, /Scan a different card/);
-  assert.match(scanned, /Remove card/);
-  const scanning = render('loyalty', 'en', { loyaltyDashboard: dashboard, loyaltyOnboardingType: 'gold', loyaltyScannerOpen: true });
-  assert.match(scanning, /Gold card camera preview/);
-  assert.match(scanning, /type="submit" disabled=""/);
-  assert.match(source, /membershipType === 'gold' && loyaltySelectedCard \? \{ goldCardToken: loyaltySelectedCard\.token \}/);
+  const thai = render('loyalty', 'th', { loyaltyDashboard: dashboard, loyaltyOnboardingType: 'gold' });
+  assert.match(thai, /ระบบจะกำหนดบัตรโกลด์ดิจิทัลให้อัตโนมัติ/);
 
   const platinum = render('loyalty', 'en', { loyaltyDashboard: dashboard, loyaltyOnboardingType: 'platinum', newLoyaltyMember: { membershipType: 'platinum', name: '', email: '', phone: '', organization: '', companyId: '', companyContactEmail: '', initialTopUpPaid: false, isPrimaryOwner: false } });
   assert.match(platinum, /Company registration\/contact email/);
-  assert.doesNotMatch(platinum, /Scan physical Gold card/);
+  assert.doesNotMatch(platinum, /A digital Gold card will be assigned automatically/);
 });
 
-test('loyalty onboarding submits a scanned Gold card only for Gold and blocks while scanning', async () => {
+test('loyalty onboarding requests automatic assignment only for Gold and blocks duplicate submissions', async () => {
   const start = source.indexOf('  const onboardLoyaltyMember = async (event) => {');
   const end = source.indexOf('  const recordPlatinumTopUp = async () => {', start);
   assert.ok(start >= 0 && end > start);
-  for (const [membershipType, scanning, expectedToken] of [['gold', false, 'card-token'], ['platinum', false, undefined], ['gold', true, undefined]]) {
+  for (const [membershipType, saving, expectedAutoAssign] of [['gold', false, true], ['platinum', false, undefined], ['gold', true, undefined]]) {
     let request;
     const ignore = () => {};
     const submit = vm.runInNewContext(`${source.slice(start, end)}\nonboardLoyaltyMember`, {
-      loyaltyScannerOpen: scanning, isOnboardingLoyaltyMember: false,
+      isOnboardingLoyaltyMember: saving,
       newLoyaltyMember: { membershipType, email: 'member@example.com', initialTopUpPaid: false },
-      loyaltySelectedCard: { cardId: 'MTT-123', token: 'card-token' },
       fetch: async (url, options) => {
         request = { url, body: JSON.parse(options.body) };
         return { ok: true, json: async () => ({ member: { membershipType, email: 'member@example.com' }, emailSent: true }) };
       },
       setIsOnboardingLoyaltyMember: ignore, setLoyaltyOnboardingError: ignore, setLoyaltyError: ignore,
       setLoyaltyNotice: ignore, setNewLoyaltyMember: ignore, setLoyaltyOnboardingSearch: ignore,
-      setLoyaltyOnboardingType: ignore, setLoyaltySelectedCard: ignore,
+      setLoyaltyOnboardingType: ignore,
       loadLoyaltyDashboard: async () => {}, message: (value) => value, Number,
     });
     await submit({ preventDefault() {} });
-    if (scanning) assert.equal(request, undefined);
+    if (saving) assert.equal(request, undefined);
     else {
       assert.equal(request.url, '/api/booking?view=loyalty-member');
-      assert.equal(request.body.goldCardToken, expectedToken);
+      assert.equal(request.body.autoAssignGoldCard, expectedAutoAssign);
+      assert.equal(request.body.goldCardToken, undefined);
     }
   }
 });

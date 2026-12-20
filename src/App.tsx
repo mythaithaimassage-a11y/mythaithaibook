@@ -13,7 +13,7 @@ import {
   TrendingUp, ChevronLeft, ChevronRight, AlertCircle, Sparkles, ShieldCheck, Check, X,
   DollarSign, Users, Award, Briefcase, RefreshCw, Layers, CheckSquare, Stethoscope, Database,
   Menu, Home, CalendarDays, CalendarClock, UserRound, BarChart3, Maximize2, Minimize2,
-  Megaphone, ReceiptText, Download, Eye, MousePointerClick, Upload, Crown, Star, CalendarX, CalendarOff, Ban, Copy, UserCheck, Bell, RotateCcw, ExternalLink, UserPlus, Building2, ScanLine
+  Megaphone, ReceiptText, Download, Eye, MousePointerClick, Upload, Crown, Star, CalendarX, CalendarOff, Ban, Copy, UserCheck, Bell, RotateCcw, ExternalLink, UserPlus, Building2
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { QRCodeSVG } from 'qrcode.react';
@@ -23,7 +23,6 @@ import PackageTracking from './PackageTracking';
 import CustomerVisits from './CustomerVisits';
 import CustomerSnapshot from './CustomerSnapshot';
 import EnrollGold from './EnrollGold';
-import GoldCardScanner from './GoldCardScanner';
 import ClearBookingHistory from './ClearBookingHistory';
 import WixCalendarSync from './WixCalendarSync';
 import QuickBooking from './QuickBooking';
@@ -5187,8 +5186,6 @@ function AdminPortal({
   const [loyaltyOnboardingSearch, setLoyaltyOnboardingSearch] = useState('');
   const [loyaltyOnboardingType, setLoyaltyOnboardingType] = useState('');
   const [loyaltyOnboardingError, setLoyaltyOnboardingError] = useState('');
-  const [loyaltyScannerOpen, setLoyaltyScannerOpen] = useState(false);
-  const [loyaltySelectedCard, setLoyaltySelectedCard] = useState(null);
   const loyaltyOnboardingDialog = useRef(null);
   const [newLoyaltyMember, setNewLoyaltyMember] = useState({
     name: '', email: '', phone: '', membershipType: 'gold', organization: '', companyId: '', companyContactEmail: '', paidThrough: '', initialTopUpPaid: false, isPrimaryOwner: false,
@@ -5779,20 +5776,17 @@ function AdminPortal({
     setNewLoyaltyMember({ name: '', email: '', phone: '', membershipType, organization: '', companyId: '', companyContactEmail: '', paidThrough: '', initialTopUpPaid: false, isPrimaryOwner: false });
     setLoyaltyOnboardingSearch('');
     setLoyaltyOnboardingError('');
-    setLoyaltyScannerOpen(false);
-    setLoyaltySelectedCard(null);
     setLoyaltyOnboardingType(membershipType);
   };
 
   const closeLoyaltyOnboarding = () => {
     if (isOnboardingLoyaltyMember) return;
-    setLoyaltyScannerOpen(false);
     setLoyaltyOnboardingType('');
   };
 
   const onboardLoyaltyMember = async (event) => {
     event.preventDefault();
-    if (loyaltyScannerOpen || isOnboardingLoyaltyMember) return;
+    if (isOnboardingLoyaltyMember) return;
     setIsOnboardingLoyaltyMember(true);
     setLoyaltyOnboardingError('');
     setLoyaltyError('');
@@ -5801,7 +5795,7 @@ function AdminPortal({
       const response = await fetch('/api/booking?view=loyalty-member', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...newLoyaltyMember, ...(newLoyaltyMember.membershipType === 'gold' && loyaltySelectedCard ? { goldCardToken: loyaltySelectedCard.token } : {}) }),
+        body: JSON.stringify({ ...newLoyaltyMember, ...(newLoyaltyMember.membershipType === 'gold' ? { autoAssignGoldCard: true } : {}) }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || 'Unable to onboard member.');
@@ -5815,7 +5809,6 @@ function AdminPortal({
       setNewLoyaltyMember({ name: '', email: '', phone: '', membershipType: 'gold', organization: '', companyId: '', companyContactEmail: '', paidThrough: '', initialTopUpPaid: false, isPrimaryOwner: false });
       setLoyaltyOnboardingSearch('');
       setLoyaltyOnboardingType('');
-      setLoyaltySelectedCard(null);
       await loadLoyaltyDashboard();
     } catch (error) {
       setLoyaltyOnboardingError(error.message || 'Unable to onboard member.');
@@ -9445,9 +9438,9 @@ function AdminPortal({
                   </>}
                   {newLoyaltyMember.membershipType === 'gold' && <label className="text-xs font-semibold text-slate-600">{tr("Paid through")}<input type="date" value={newLoyaltyMember.paidThrough} onChange={(event) => setNewLoyaltyMember((current) => ({ ...current, paidThrough: event.target.value }))} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm" /></label>}
                 </div>
-                {loyaltyOnboardingType === 'gold' && (loyaltyScannerOpen ? <GoldCardScanner onSelect={(card) => { setLoyaltySelectedCard(card); setLoyaltyScannerOpen(false); }} onCancel={() => setLoyaltyScannerOpen(false)} /> : loyaltySelectedCard ? <div className="rounded-lg bg-emerald-50 p-3 text-xs text-emerald-900"><p role="status" className="font-bold">{tr("Physical card ready: {value0}", { value0: loyaltySelectedCard.cardId })}</p><button type="button" onClick={() => { setLoyaltySelectedCard(null); setLoyaltyScannerOpen(true); }} className="mt-2 underline">{tr("Scan a different card")}</button><button type="button" onClick={() => setLoyaltySelectedCard(null)} className="ml-4 underline">{tr("Remove card")}</button></div> : <button type="button" onClick={() => setLoyaltyScannerOpen(true)} className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-amber-500 px-3 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-50"><ScanLine className="h-4 w-4" />{tr("Scan physical Gold card")}</button>)}
+                {loyaltyOnboardingType === 'gold' && <div className="space-y-2 text-xs text-slate-500"><p>{tr("A digital Gold card will be assigned automatically; no physical card scan is needed.")}</p><p>{tr("The customer is emailed their Gold membership details and digital card.")}</p></div>}
                 {loyaltyOnboardingError && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{tr(loyaltyOnboardingError)}</p>}
-                <div className="flex flex-wrap justify-end gap-2"><button type="button" disabled={isOnboardingLoyaltyMember} onClick={closeLoyaltyOnboarding} className="rounded-lg border border-slate-200 px-4 py-2.5 text-xs font-semibold text-slate-700 disabled:opacity-50">{tr("Cancel")}</button><button type="submit" disabled={isOnboardingLoyaltyMember || loyaltyScannerOpen || !loyaltySettings.enabled} className="inline-flex items-center gap-2 rounded-lg bg-indigo-950 px-4 py-2.5 text-xs font-semibold text-white hover:bg-indigo-800 disabled:opacity-50">{isOnboardingLoyaltyMember ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}{isOnboardingLoyaltyMember ? tr("Saving membership…") : newLoyaltyMember.membershipType === 'platinum' && newLoyaltyMember.initialTopUpPaid ? tr("Enroll & record paid top-up") : tr("Save member & email details")}</button></div>
+                <div className="flex flex-wrap justify-end gap-2"><button type="button" disabled={isOnboardingLoyaltyMember} onClick={closeLoyaltyOnboarding} className="rounded-lg border border-slate-200 px-4 py-2.5 text-xs font-semibold text-slate-700 disabled:opacity-50">{tr("Cancel")}</button><button type="submit" disabled={isOnboardingLoyaltyMember || !loyaltySettings.enabled} className="inline-flex items-center gap-2 rounded-lg bg-indigo-950 px-4 py-2.5 text-xs font-semibold text-white hover:bg-indigo-800 disabled:opacity-50">{isOnboardingLoyaltyMember ? <RefreshCw className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}{isOnboardingLoyaltyMember ? tr("Saving membership…") : newLoyaltyMember.membershipType === 'platinum' && newLoyaltyMember.initialTopUpPaid ? tr("Enroll & record paid top-up") : tr("Save member & email details")}</button></div>
               </form>
               </dialog>}
 
