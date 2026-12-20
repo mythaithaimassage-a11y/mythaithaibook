@@ -87,6 +87,17 @@ test('only app card links and Canva QR links are accepted', () => {
   ]) assert.throws(() => parseGoldCardLink(value, 'https://mythaithaibook.vercel.app'));
 });
 
+test('Gold enrollment shortcut is an accessible icon button', () => {
+  const h = harness('EnrollGold.tsx', { states: { 0: false } });
+  const tree = h.render({ name: 'Member', email: 'member@example.com', phone: '' });
+  const shortcut = find(tree, (item) => item.type === 'button' && item.props['aria-label'] === 'Enroll in Gold program');
+  assert.ok(shortcut);
+  assert.equal(shortcut.props.title, 'Enroll in Gold program');
+  assert.notEqual(typeof shortcut.props.children, 'string');
+  shortcut.props.onClick();
+  assert.equal(h.states.get(1), true);
+});
+
 test('enrollment sends the scanned card token and blocks submitting while scanning', async () => {
   let request;
   let enrolled;

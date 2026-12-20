@@ -13,7 +13,7 @@ import {
   TrendingUp, ChevronLeft, ChevronRight, AlertCircle, Sparkles, ShieldCheck, Check, X,
   DollarSign, Users, Award, Briefcase, RefreshCw, Layers, CheckSquare, Stethoscope, Database,
   Menu, Home, CalendarDays, UserRound, BarChart3, Maximize2, Minimize2,
-  Megaphone, ReceiptText, Download, Eye, MousePointerClick, Upload, Crown, Star, CalendarX, CalendarOff, Ban, Copy, UserCheck, Bell, RotateCcw, Link, UserPlus, Building2, ScanLine
+  Megaphone, ReceiptText, Download, Eye, MousePointerClick, Upload, Crown, Star, CalendarX, CalendarOff, Ban, Copy, UserCheck, Bell, RotateCcw, ExternalLink, UserPlus, Building2, ScanLine
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import WixContacts from './WixContacts';
@@ -39,6 +39,7 @@ import { emptyPatientHistory } from '../lib/patient-history.js';
 import { anatomicalBodyParts } from '../lib/body-map.js';
 import { portalEntry } from '../lib/portal-entry.js';
 import { companyInvitationDraft } from '../lib/company-invitations.js';
+import { groupPlatinumCompanies } from '../lib/loyalty-companies.js';
 import { bookingTaxTreatment } from '../lib/booking-tax.js';
 import { DEFAULT_THERAPIST_END, DEFAULT_THERAPIST_START, isTherapistScheduledAtBranch } from '../lib/work-schedule.js';
 import { couplePairCandidates, filterCoupleCalendarEvents } from '../lib/couple-pairing.js';
@@ -924,22 +925,7 @@ function CompanyPortal({ token }) {
   const [bulkMessage, setBulkMessage] = useState('');
   const [bulkError, setBulkError] = useState('');
   const bulkFileInputRef = React.useRef(null);
-  const [joinLinkCopied, setJoinLinkCopied] = useState(false);
-  const [invitationRecipients, setInvitationRecipients] = useState('');
-  const invitation = data?.joinUrl ? companyInvitationDraft({ recipients: invitationRecipients, organization: data.organization, joinUrl: data.joinUrl }) : null;
-  const canInvite = invitation && invitation.addresses.length > 0 && invitation.invalid.length === 0;
-
-  const copyJoinLink = async () => {
-    if (!data?.joinUrl) return;
-    try {
-      if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(data.joinUrl);
-      else window.prompt('Copy this employee signup link:', data.joinUrl);
-      setJoinLinkCopied(true);
-      setTimeout(() => setJoinLinkCopied(false), 2500);
-    } catch {
-      window.prompt('Copy this employee signup link:', data.joinUrl);
-    }
-  };
+  const invitation = data?.joinUrl ? companyInvitationDraft({ organization: data.organization, joinUrl: data.joinUrl }) : null;
 
   const loadPortal = async () => {
     setLoading(true);
@@ -1090,18 +1076,12 @@ function CompanyPortal({ token }) {
             </section>
 
             {invitation && <section className="rounded-lg border border-emerald-200 bg-white p-5 shadow-sm" aria-labelledby="invite-employees-heading">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div><h2 id="invite-employees-heading" className="text-base font-bold text-slate-950">Invite employees</h2><p className="mt-1 text-xs text-slate-500">Share the signup link with your team.</p></div>
-                <button type="button" onClick={copyJoinLink} title="Copy signup link" aria-label={joinLinkCopied ? 'Signup link copied' : 'Copy signup link'} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-emerald-200 px-3 text-xs font-semibold text-emerald-900 hover:bg-emerald-50"><Copy className="h-4 w-4" />{joinLinkCopied ? 'Copied' : 'Copy link'}</button>
-              </div>
-              <label htmlFor="invitation-recipients" className="mt-4 block text-xs font-semibold text-slate-700">Employee emails</label>
-              <textarea id="invitation-recipients" rows={2} value={invitationRecipients} onChange={(event) => setInvitationRecipients(event.target.value)} placeholder="name@company.com, name@company.com" aria-describedby="invitation-help" aria-invalid={invitation.invalid.length > 0} className="mt-1.5 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-emerald-600 focus:outline-none focus:ring-2 focus:ring-emerald-100" />
-              <p id="invitation-help" className="mt-1 text-xs text-slate-500">Separate emails with commas or new lines. Draft recipients are hidden in Bcc.</p>
-              {invitation.invalid.length > 0 && <p role="alert" className="mt-1 text-xs font-semibold text-rose-700">Check the email addresses and try again.</p>}
+              <h2 id="invite-employees-heading" className="text-base font-bold text-slate-950">Invite employees</h2>
+              <p className="mt-1 text-xs text-slate-500">Add employee emails in Bcc.</p>
               <div className="mt-3 flex flex-wrap gap-2">
-                <button type="button" disabled={!canInvite} onClick={() => window.open(invitation.gmail, '_blank', 'noopener,noreferrer')} className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-emerald-900 px-4 text-xs font-semibold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-40"><Mail className="h-4 w-4" />Gmail</button>
-                <button type="button" disabled={!canInvite} onClick={() => window.open(invitation.outlook, '_blank', 'noopener,noreferrer')} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-slate-300 px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"><Mail className="h-4 w-4" />Outlook</button>
-                <a href={canInvite ? invitation.mailto : undefined} aria-disabled={!canInvite} className={`inline-flex min-h-10 items-center gap-2 rounded-lg border border-slate-300 px-4 text-xs font-semibold text-slate-700 ${canInvite ? 'hover:bg-slate-50' : 'cursor-not-allowed opacity-40'}`}><Mail className="h-4 w-4" />Mail app</a>
+                <a href={invitation.gmail} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-emerald-900 px-4 text-xs font-semibold text-white hover:bg-emerald-800"><Mail className="h-4 w-4" />Gmail</a>
+                <a href={invitation.outlook} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-slate-300 px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50"><Mail className="h-4 w-4" />Outlook</a>
+                <a href={invitation.mailto} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-slate-300 px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50"><Mail className="h-4 w-4" />Mail app</a>
               </div>
             </section>}
 
@@ -5197,6 +5177,8 @@ function AdminPortal({
   const [loyaltyActionId, setLoyaltyActionId] = useState('');
   const [loyaltyMemberSearch, setLoyaltyMemberSearch] = useState('');
   const [loyaltyMemberTypeFilter, setLoyaltyMemberTypeFilter] = useState('all');
+  const [loyaltyView, setLoyaltyView] = useState('overview');
+  const [loyaltyCompanyFilter, setLoyaltyCompanyFilter] = useState('');
   const [loyaltyOnboardingSearch, setLoyaltyOnboardingSearch] = useState('');
   const [loyaltyOnboardingType, setLoyaltyOnboardingType] = useState('');
   const [loyaltyOnboardingError, setLoyaltyOnboardingError] = useState('');
@@ -5209,6 +5191,8 @@ function AdminPortal({
   const [isOnboardingLoyaltyMember, setIsOnboardingLoyaltyMember] = useState(false);
   const [managedLoyaltyMember, setManagedLoyaltyMember] = useState(null);
   const managedLoyaltyDialog = useRef(null);
+  const [managedLoyaltyCompany, setManagedLoyaltyCompany] = useState(null);
+  const managedLoyaltyCompanyDialog = useRef(null);
   const [selectedTopUpMember, setSelectedTopUpMember] = useState(null);
   const [selectedMembershipPayment, setSelectedMembershipPayment] = useState(null);
   const [membershipPaidFrom, setMembershipPaidFrom] = useState('');
@@ -5319,6 +5303,13 @@ function AdminPortal({
     element.showModal();
     return () => { if (element.open) element.close(); };
   }, [managedLoyaltyMember, activeTab]);
+
+  useEffect(() => {
+    const element = managedLoyaltyCompanyDialog.current;
+    if (!managedLoyaltyCompany || activeTab !== 'loyalty' || !element) return;
+    element.showModal();
+    return () => { if (element.open) element.close(); };
+  }, [managedLoyaltyCompany, activeTab]);
 
   useEffect(() => {
     const query = window.matchMedia('(max-width: 1023px)');
@@ -5759,6 +5750,17 @@ function AdminPortal({
     }
   };
 
+  const openLoyaltyView = (view, membershipType = 'all') => {
+    setLoyaltyView(view);
+    setLoyaltyMemberTypeFilter(membershipType);
+    setLoyaltyMemberSearch('');
+    setLoyaltyCompanyFilter('');
+  };
+
+  const companyPortalContact = (company) => company.companyContactEmail
+    ? { organization: company.name, companyId: company.companyId || '', companyContactEmail: company.companyContactEmail }
+    : company.members.find((member) => member.isPrimaryContact && member.companyContactEmail) || company.members.find((member) => member.companyContactEmail);
+
   const openLoyaltyOnboarding = (membershipType) => {
     setNewLoyaltyMember({ name: '', email: '', phone: '', membershipType, organization: '', companyId: '', companyContactEmail: '', paidThrough: '', initialTopUpPaid: false, isPrimaryOwner: false });
     setLoyaltyOnboardingSearch('');
@@ -5967,25 +5969,53 @@ function AdminPortal({
     }
   };
 
-  // `kind` picks between the admin portal link (primary contact only) and the restricted
-  // employee self-signup link that the primary contact can forward to their whole team.
-  const copyCompanyPortalLink = async (member, kind = 'portal') => {
+  const requestCompanyPortalLinks = async (member) => {
+    const response = await fetch('/api/booking?view=company-portal-link', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ organization: member.organization, companyId: member.companyId, companyContactEmail: member.companyContactEmail }),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.message || 'Unable to create a company portal link.');
+    return data;
+  };
+
+  const openCompanyPortal = async (member) => {
+    let portalWindow = null;
+    try {
+      portalWindow = window.open('', '_blank');
+      if (portalWindow) portalWindow.opener = null;
+    } catch { portalWindow = null; }
     setLoyaltyError('');
     setLoyaltyNotice('');
-    setCopyingPortalFor(`${member.organization}:${kind}`);
-    const label = kind === 'join' ? 'Employee signup link' : 'Company portal link';
+    setCopyingPortalFor(`${member.organization}:portal`);
     try {
-      const response = await fetch('/api/booking?view=company-portal-link', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ organization: member.organization, companyId: member.companyId, companyContactEmail: member.companyContactEmail }),
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.message || 'Unable to create a company portal link.');
-      const url = kind === 'join' ? data.joinUrl : data.portalUrl;
+      const data = await requestCompanyPortalLinks(member);
+      const url = new URL(data.portalUrl, window.location.origin);
+      if (!data.portalUrl || url.origin !== window.location.origin || !url.searchParams.get('companyToken')) throw new Error('Unable to create a company portal link.');
+      if (portalWindow) {
+        if (!portalWindow.closed) portalWindow.location.replace(url.href);
+      } else {
+        window.location.assign(url.href);
+      }
+    } catch (error) {
+      if (portalWindow && !portalWindow.closed) portalWindow.close();
+      setLoyaltyError(error.message || 'Unable to create a company portal link.');
+    } finally {
+      setCopyingPortalFor('');
+    }
+  };
+
+  const copyCompanySignupLink = async (member) => {
+    setLoyaltyError('');
+    setLoyaltyNotice('');
+    setCopyingPortalFor(`${member.organization}:join`);
+    try {
+      const data = await requestCompanyPortalLinks(member);
+      const url = data.joinUrl;
       if (!url) throw new Error('Unable to create a company portal link.');
       if (navigator.clipboard?.writeText) await navigator.clipboard.writeText(url);
-      setLoyaltyNotice(navigator.clipboard?.writeText ? message("{value0} for {value1} copied to clipboard.", { value0: message(label), value1: member.organization }) : message("{value0} for {value1}: {value2}", { value0: message(label), value1: member.organization, value2: url }));
+      setLoyaltyNotice(navigator.clipboard?.writeText ? message("{value0} for {value1} copied to clipboard.", { value0: message("Employee signup link"), value1: member.organization }) : message("{value0} for {value1}: {value2}", { value0: message("Employee signup link"), value1: member.organization, value2: url }));
     } catch (error) {
       setLoyaltyError(error.message || 'Unable to create a company portal link.');
     } finally {
@@ -7490,14 +7520,14 @@ function AdminPortal({
   }, [dashboardBookings]);
 
   const adminNavigation = [
-    { id: 'schedule', label: 'Home', icon: Home, section: 'Workspace' },
+    { id: 'schedule', label: 'Home', icon: Home, section: dashboardUser.role === 'owner' ? 'Manage' : 'Workspace' },
     { id: 'calendar', label: 'Booking Calendar', icon: CalendarDays, section: 'Workspace' },
-    { id: 'alerts', label: 'Alerts', icon: Bell, section: 'Workspace', badge: upcomingAlertsCount },
+    { id: 'alerts', label: 'Alerts', icon: Bell, section: dashboardUser.role === 'owner' ? 'Manage' : 'Workspace', badge: upcomingAlertsCount },
     { id: 'reports', label: 'Sales & reports', icon: BarChart3, section: 'Workspace' },
     { id: 'services', label: 'Service catalogue', icon: Layers, section: 'Manage' },
     { id: 'staff', label: 'Staff', icon: Users, section: 'Manage' },
     { id: 'branches', label: 'Branches', icon: MapPin, section: 'Manage' },
-    { id: 'work-schedule', label: 'Schedule & time off', icon: CalendarDays, section: 'Manage' },
+    { id: 'work-schedule', label: 'Schedule & time off', icon: CalendarDays, section: dashboardUser.role === 'owner' ? 'Workspace' : 'Manage' },
     { id: 'patient-history', label: 'Patients', icon: UserRound, section: 'Manage' },
     { id: 'wix-contacts', label: 'Wix contacts import', icon: Upload, section: 'Manage' },
     { id: 'wix-bookings', label: 'Wix bookings import', icon: Database, section: 'Manage' },
@@ -7505,7 +7535,7 @@ function AdminPortal({
     { id: 'therapist-approvals', label: 'Therapist approvals', icon: UserCheck, section: 'Manage', badge: pendingTherapistAccounts.length },
     { id: 'dashboard-users', label: 'Dashboard access', icon: ShieldCheck, section: 'Manage' },
     { id: 'business-profile', label: 'Business profile', icon: Building, section: 'Manage' },
-    { id: 'loyalty', label: 'Loyalty program', icon: Award, section: 'Grow' },
+    { id: 'loyalty', label: 'Loyalty program', icon: Award, section: 'Workspace' },
     { id: 'marketing', label: 'Email marketing', icon: Megaphone, section: 'Grow' },
     { id: 'google-ads', label: 'Google Ads', icon: TrendingUp, section: 'Grow' },
     { id: 'reviews', label: 'Google Reviews', icon: Star, section: 'Grow' },
@@ -7517,10 +7547,10 @@ function AdminPortal({
     if (dashboardUser.role === 'branch_manager' && item.id === 'dashboard-users') return true;
     return false;
   });
-  const navigationSections = [...new Set(visibleAdminNavigation.map((item) => item.section))];
+  const navigationSections = ['Workspace', 'Manage', 'Grow'].filter((section) => visibleAdminNavigation.some((item) => item.section === section));
   const activeNavigationSection = visibleAdminNavigation.find((item) => item.id === activeTab)?.section;
   useEffect(() => {
-    if (dashboardUser.role === 'owner' && activeNavigationSection && activeNavigationSection !== 'Workspace') {
+    if (dashboardUser.role === 'owner' && activeTab !== 'schedule' && activeNavigationSection && activeNavigationSection !== 'Workspace') {
       setSidebarOpenSections((current) => ({ ...current, [activeNavigationSection]: true }));
     }
   }, [activeTab, dashboardUser.role, activeNavigationSection]);
@@ -7574,7 +7604,7 @@ function AdminPortal({
   );
   const mobileDashboardShortcuts = (
     <nav aria-label={tr(dashboardUser.role === 'owner' ? "Owner dashboard shortcuts" : "Staff dashboard shortcuts")} className="dashboard-shortcuts fixed inset-x-0 bottom-0 z-30 grid auto-cols-fr grid-flow-col gap-1 border-t border-slate-200 bg-white px-3 pt-2 shadow-lg lg:hidden">
-      {visibleAdminNavigation.filter((item) => ['schedule', 'calendar', 'alerts', 'reports'].includes(item.id)).map((item) => {
+      {visibleAdminNavigation.filter((item) => (dashboardUser.role === 'owner' ? ['calendar', 'reports', 'work-schedule', 'loyalty'] : ['schedule', 'calendar', 'alerts', 'reports']).includes(item.id)).map((item) => {
         const Icon = item.icon;
         return <button key={item.id} type="button" aria-label={tr(item.label)} title={tr(item.label)} aria-current={activeTab === item.id ? 'page' : undefined} onClick={() => { setActiveTab(item.id); setMobileNavOpen(false); }} className={`relative flex min-h-11 items-center justify-center rounded-xl p-3 ${activeTab === item.id ? 'bg-emerald-950 text-white' : 'text-slate-600 hover:bg-slate-100'}`}><Icon aria-hidden="true" className="h-5 w-5 shrink-0" /><span className="sr-only">{tr(item.label)}</span>{item.badge > 0 && <span className="absolute right-1 top-0 rounded-full bg-amber-400 px-1 text-[10px] font-bold text-slate-950">{item.badge}</span>}</button>;
       })}
@@ -9187,7 +9217,7 @@ function AdminPortal({
 
           {loyaltyDashboard && (
             <>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              {loyaltyView === 'overview' && <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 {[
                   ['Members', loyaltyDashboard.summary.members.toLocaleString(locale), Users, 'bg-blue-50 text-blue-700'],
                   ['Points outstanding', loyaltyDashboard.summary.availablePoints.toLocaleString(locale), Sparkles, 'bg-indigo-50 text-indigo-700'],
@@ -9198,15 +9228,18 @@ function AdminPortal({
                     <p className="mt-3 text-2xl font-semibold tracking-tight text-slate-950">{typeof value === 'string' ? tr(value) : value}</p>
                   </section>
                 ))}
-              </div>
+              </div>}
 
-              <nav id="gold-card-onboarding" className="scroll-mt-24 flex flex-wrap gap-2" aria-label={tr("Loyalty navigation")}>
-                <a href="#loyalty-members" className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-indigo-950 px-4 py-2 text-xs font-semibold text-white"><Users className="h-4 w-4" />{tr("Members & balances")}</a>
+              {loyaltyView === 'overview' ? <nav id="gold-card-onboarding" className="scroll-mt-24 flex flex-wrap gap-2" aria-label={tr("Loyalty navigation")}>
+                <button type="button" onClick={() => openLoyaltyView('members', 'gold')} className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-indigo-950 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-800"><Award className="h-4 w-4" />{tr("Gold customers")}</button>
+                <button type="button" onClick={() => openLoyaltyView('companies')} className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-indigo-950 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-800"><Building2 className="h-4 w-4" />{tr("Platinum companies")}</button>
+                <button type="button" onClick={() => openLoyaltyView('members')} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"><Users className="h-4 w-4" />{tr("Members & balances")}</button>
+                <button type="button" onClick={() => openLoyaltyView('visits')} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50"><CheckCircle2 className="h-4 w-4" />{tr("Confirm completed visits")}{loyaltyDashboard.summary.pendingVisits > 0 && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-amber-900">{loyaltyDashboard.summary.pendingVisits}</span>}</button>
                 <button type="button" onClick={() => openLoyaltyOnboarding('gold')} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-amber-300 bg-white px-4 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-50"><Award className="h-4 w-4" />{tr("Enroll Gold")}</button>
                 <button type="button" onClick={() => openLoyaltyOnboarding('platinum')} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-indigo-200 bg-white px-4 py-2 text-xs font-semibold text-indigo-900 hover:bg-indigo-50"><Building2 className="h-4 w-4" />{tr("Enroll Platinum")}</button>
-              </nav>
+              </nav> : <button type="button" onClick={() => openLoyaltyView(loyaltyView === 'members' && loyaltyCompanyFilter ? 'companies' : 'overview')} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-slate-300 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"><ChevronLeft className="h-4 w-4" />{loyaltyView === 'members' && loyaltyCompanyFilter ? tr("Back to companies") : tr("Back to loyalty")}</button>}
 
-              <details className="rounded-2xl border border-slate-200 bg-white shadow-sm">
+              {loyaltyView === 'overview' && <><details className="rounded-2xl border border-slate-200 bg-white shadow-sm">
                 <summary className="cursor-pointer px-5 py-4 text-sm font-semibold text-slate-900">{tr("Program settings")}</summary>
               <form onSubmit={saveLoyaltySettings} className="space-y-5 border-t border-slate-100 p-5 sm:p-6">
                 <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 pb-4">
@@ -9321,7 +9354,7 @@ function AdminPortal({
                   </button>
                 </div>
               </section>
-              </details>
+              </details></>}
 
               {loyaltyOnboardingType && <dialog ref={loyaltyOnboardingDialog} onCancel={(event) => { event.preventDefault(); closeLoyaltyOnboarding(); }} className="m-auto max-h-[calc(100dvh_-_2rem)] w-[calc(100%_-_2rem)] max-w-2xl overflow-y-auto rounded-lg bg-white p-0 shadow-2xl backdrop:bg-slate-950/60" aria-labelledby="loyalty-onboarding-title">
               <form onSubmit={onboardLoyaltyMember} className="space-y-4 p-5 sm:p-6">
@@ -9381,7 +9414,7 @@ function AdminPortal({
               </form>
               </dialog>}
 
-              <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+              {loyaltyView === 'visits' && <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
                 <div className="border-b border-slate-100 px-5 py-4">
                   <h3 className="text-base font-semibold text-slate-900">{tr("Confirm completed visits")}</h3>
                   <MobileHelp><p className="mt-1 text-xs leading-5 text-slate-500">{tr("Confirm completed, paid member visits, redeem a Gold monthly Hot Stone add-on, or consume Platinum prepaid hours. Each visit can only be recorded once.")}</p></MobileHelp>
@@ -9404,19 +9437,48 @@ function AdminPortal({
                     </ResponsiveTable>
                   </div>
                 ) : <p className="p-6 text-center text-sm text-slate-500">{tr("No completed member visits or benefits are waiting to be recorded.")}</p>}
-              </section>
+              </section>}
 
-              <section id="loyalty-members" className="scroll-mt-24 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+              {loyaltyView === 'companies' && <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
-                  <div><h3 className="text-base font-semibold text-slate-900">{tr("Members & balances")}</h3><MobileHelp><p className="mt-1 text-xs text-slate-500">{tr("Search by member, email, phone, company or company ID; check eligibility, record top-ups and redeem points.")}</p></MobileHelp></div>
+                  <h3 className="text-base font-semibold text-slate-900">{tr("Platinum companies")}</h3>
+                  <label className="relative w-full sm:w-64"><Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" /><input type="search" value={loyaltyMemberSearch} onChange={(event) => setLoyaltyMemberSearch(event.target.value)} placeholder={tr("Search member or company")} aria-label={tr("Search member or company")} className="w-full rounded-lg border border-slate-200 py-2 pl-9 pr-3 text-xs outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100" /></label>
+                </div>
+                {(() => {
+                  const companies = groupPlatinumCompanies(loyaltyDashboard.companies, loyaltyDashboard.members);
+                  const query = loyaltyMemberSearch.trim().toLowerCase();
+                  const matching = companies.filter((company) => [company.name, company.companyId, company.companyContactEmail].some((value) => (value || '').toLowerCase().includes(query)) || company.members.some((member) => [member.name, member.email, member.companyId, member.companyContactEmail].some((value) => (value || '').toLowerCase().includes(query))));
+                  return matching.length ? <div className="overflow-x-auto"><ResponsiveTable className="w-full min-w-[680px] text-left text-sm">
+                    <thead className="bg-slate-50 text-xs font-semibold text-slate-500"><tr><th className="px-5 py-3">{tr("Company")}</th><th className="px-4 py-3">{tr("Primary contact")}</th><th className="px-4 py-3">{tr("Employees")}</th><th className="px-4 py-3">{tr("Shared hours")}</th><th className="px-5 py-3 text-right">{tr("Actions")}</th></tr></thead>
+                    <tbody className="divide-y divide-slate-100">{matching.map((company) => {
+                      const primary = company.members.find((member) => member.isPrimaryContact);
+                      const manager = primary || company.members[0];
+                      const portalMember = companyPortalContact(company);
+                      return <tr key={company.name} className="hover:bg-slate-50">
+                        <td className="px-5 py-3 font-semibold text-slate-900">{company.name}</td>
+                        <td className="px-4 py-3 text-xs text-slate-700">{primary ? (primary.name || primary.email) : tr("No primary contact")}</td>
+                        <td className="px-4 py-3 text-xs text-slate-700">{company.members.length}</td>
+                        <td className="px-4 py-3 text-xs font-semibold tabular-nums text-slate-800">{manager ? `${manager.prepaidHoursBalance.toFixed(2)} ${tr("hrs shared")}` : '—'}</td>
+                        <td className="px-5 py-3"><div className="flex flex-wrap justify-end gap-2"><button type="button" onClick={() => { openLoyaltyView('members', 'platinum'); setLoyaltyCompanyFilter(company.name); }} className="min-h-10 rounded-lg border border-slate-300 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50">{tr("Employees")}</button><button type="button" onClick={() => setManagedLoyaltyCompany(company)} aria-label={tr("Manage {value0}", { value0: company.name })} className="min-h-10 rounded-lg border border-slate-300 px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50">{tr("Manage")}</button>{portalMember && <button type="button" disabled={copyingPortalFor === `${portalMember.organization}:portal`} onClick={() => openCompanyPortal(portalMember)} title={tr("Open company portal")} aria-label={tr("Open portal for {value0}", { value0: company.name })} className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg border border-indigo-200 text-indigo-800 hover:bg-indigo-50 disabled:opacity-40"><ExternalLink className="h-4 w-4" /></button>}</div></td>
+                      </tr>;
+                    })}</tbody>
+                  </ResponsiveTable></div> : <p className="p-8 text-center text-sm text-slate-500">{tr("No Platinum companies found.")}</p>;
+                })()}
+              </section>}
+
+              {loyaltyView === 'members' && <section id="loyalty-members" className="scroll-mt-24 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
+                  <div><h3 className="text-base font-semibold text-slate-900">{loyaltyCompanyFilter ? tr("Employees") : loyaltyMemberTypeFilter === 'gold' ? tr("Gold customers") : tr("Members & balances")}</h3><MobileHelp><p className="mt-1 text-xs text-slate-500">{tr("Search by member, email, phone, company or company ID; check eligibility, record top-ups and redeem points.")}</p></MobileHelp></div>
                   <label className="relative w-full sm:w-64"><Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" /><input type="search" value={loyaltyMemberSearch} onChange={(event) => setLoyaltyMemberSearch(event.target.value)} placeholder={tr("Search member or company")} aria-label={tr("Search loyalty members")} className="w-full rounded-lg border border-slate-200 py-2 pl-9 pr-3 text-xs outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100" /></label>
+                  {loyaltyCompanyFilter && <div className="flex w-full items-center gap-2 text-xs text-slate-600"><span>{loyaltyCompanyFilter}</span><button type="button" onClick={() => setLoyaltyCompanyFilter('')} className="font-semibold text-indigo-700 underline">{tr("Clear filter")}</button></div>}
                   <div role="group" aria-label={tr("Filter members by membership type")} className="flex w-full flex-wrap gap-1.5">
-                    {[['all', tr("All memberships")], ['gold', tr("Gold")], ['silver', tr("Legacy Silver")], ['platinum', tr("Platinum company")], ['regular', tr("Standard points")]].map(([value, label]) => <button key={value} type="button" aria-pressed={loyaltyMemberTypeFilter === value} onClick={() => setLoyaltyMemberTypeFilter(value)} className={`min-h-10 rounded-lg border px-3 text-xs font-semibold ${loyaltyMemberTypeFilter === value ? 'border-indigo-900 bg-indigo-950 text-white' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'}`}>{label}</button>)}
+                    {[['all', tr("All memberships")], ['gold', tr("Gold")], ['silver', tr("Legacy Silver")], ['platinum', tr("Platinum company")], ['regular', tr("Standard points")]].map(([value, label]) => <button key={value} type="button" aria-pressed={loyaltyMemberTypeFilter === value} onClick={() => { setLoyaltyMemberTypeFilter(value); setLoyaltyCompanyFilter(''); }} className={`min-h-10 rounded-lg border px-3 text-xs font-semibold ${loyaltyMemberTypeFilter === value ? 'border-indigo-900 bg-indigo-950 text-white' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'}`}>{label}</button>)}
                   </div>
                 </div>
                 {(() => {
                   const filteredMembers = loyaltyDashboard.members
                     .filter((member) => loyaltyMemberTypeFilter === 'all' || member.membershipType === loyaltyMemberTypeFilter)
+                    .filter((member) => !loyaltyCompanyFilter || (member.organization || '').trim().toLowerCase() === loyaltyCompanyFilter.trim().toLowerCase())
                     .filter((member) => [member.name, member.email, member.phone, member.organization, member.companyId, member.companyContactEmail, member.goldCardId].some((value) => (value || '').toLowerCase().includes(loyaltyMemberSearch.trim().toLowerCase())));
                   const hasGoldMembers = loyaltyDashboard.members.some((member) => member.membershipType === 'gold');
                   return filteredMembers.length ? (
@@ -9438,9 +9500,9 @@ function AdminPortal({
                     </div>
                   ) : <p className="p-8 text-center text-sm text-slate-500">{loyaltyMemberTypeFilter === 'gold' && !hasGoldMembers ? tr("No Gold memberships are recorded yet. Generated cards appear here only after staff activates one for a member.") : loyaltyDashboard.members.length ? tr("No members match your search.") : tr("No members yet. Customers can join Rewards during online booking.")}</p>;
                 })()}
-              </section>
+              </section>}
 
-              <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+              {loyaltyView === 'overview' && <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-base font-semibold text-slate-900">{tr("Recent rewards activity")}</h3>
                   <button type="button" onClick={openLedgerReset} className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50"><Trash2 className="h-3.5 w-3.5" />{tr("Reset ledger")}</button>
@@ -9455,9 +9517,27 @@ function AdminPortal({
                       ))
                   ) : <p className="py-4 text-sm text-slate-500">{tr("No reward activity recorded yet.")}</p>}
                 </div>
-              </section>
+              </section>}
             </>
           )}
+
+          {managedLoyaltyCompany && (() => {
+            const company = managedLoyaltyCompany;
+            const primary = company.members.find((member) => member.isPrimaryContact);
+            const manager = primary || company.members[0];
+            const portalMember = companyPortalContact(company);
+            const action = (callback) => { setManagedLoyaltyCompany(null); callback(); };
+            const button = 'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-40';
+            return <dialog ref={managedLoyaltyCompanyDialog} onCancel={(event) => { event.preventDefault(); setManagedLoyaltyCompany(null); }} className="m-auto max-h-[calc(100dvh_-_2rem)] w-[calc(100%_-_2rem)] max-w-xl overflow-y-auto rounded-lg bg-white p-0 shadow-2xl backdrop:bg-slate-950/60" aria-labelledby="manage-company-title">
+              <div className="space-y-5 p-5 sm:p-6">
+                <div className="flex items-start justify-between gap-3"><div className="min-w-0"><p className="text-xs font-semibold text-indigo-700">{tr("Platinum · Company")}</p><h3 id="manage-company-title" className="mt-1 break-words text-lg font-bold text-slate-900">{company.name}</h3>{company.companyId && <p className="mt-1 break-words text-xs text-slate-500">{tr("Company ID")}: {company.companyId}</p>}</div><button type="button" onClick={() => setManagedLoyaltyCompany(null)} aria-label={tr("Close company details")} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100"><X className="h-5 w-5" /></button></div>
+                <div className="grid grid-cols-2 gap-3 border-y border-slate-100 py-4 text-sm"><div><p className="text-xs text-slate-500">{tr("Employees")}</p><p className="mt-1 font-semibold text-slate-900">{company.members.length}</p></div><div><p className="text-xs text-slate-500">{tr("Shared hours")}</p><p className="mt-1 font-semibold text-slate-900">{manager ? `${manager.prepaidHoursBalance.toFixed(2)} ${tr("hrs shared")}` : '—'}</p></div></div>
+                <p className="text-xs text-slate-600">{tr("Primary contact")}: <strong>{primary ? (primary.name || primary.email) : tr("No primary contact")}</strong>{portalMember?.companyContactEmail && <span className="mt-1 block break-all">{tr("Contact:")} {portalMember.companyContactEmail}</span>}</p>
+                <div className="grid gap-2 sm:grid-cols-2"><button type="button" onClick={() => action(() => { openLoyaltyView('members', 'platinum'); setLoyaltyCompanyFilter(company.name); })} className={button}><Users className="h-4 w-4" />{tr("Employees")}</button>{manager && <button type="button" onClick={() => action(() => setManagedLoyaltyMember(manager))} className={button}><UserRound className="h-4 w-4" />{tr("Manage contact")}</button>}{portalMember && <button type="button" disabled={copyingPortalFor === `${portalMember.organization}:portal`} onClick={() => action(() => openCompanyPortal(portalMember))} className={button}><ExternalLink className="h-4 w-4" />{tr("Open company portal")}</button>}{!primary && <button type="button" onClick={() => action(() => { openLoyaltyOnboarding('platinum'); setNewLoyaltyMember((current) => ({ ...current, organization: company.name, companyId: company.companyId || '', companyContactEmail: company.companyContactEmail || '', isPrimaryOwner: true })); })} className={button}><UserPlus className="h-4 w-4" />{tr("Add primary contact")}</button>}</div>
+                <div className="border-t border-slate-100 pt-4"><button type="button" onClick={() => action(() => setCompanyPendingRemoval(company.name))} className="min-h-10 rounded-lg px-3 text-xs font-semibold text-rose-700 hover:bg-rose-50">{tr("Remove company")}</button></div>
+              </div>
+            </dialog>;
+          })()}
 
           {managedLoyaltyMember && (() => {
             const member = managedLoyaltyMember;
@@ -9482,7 +9562,7 @@ function AdminPortal({
                   {member.membershipType === 'platinum' && member.isPrimaryContact && <button type="button" disabled={!loyaltySettings.enabled} onClick={() => action(() => setSelectedTopUpMember(member))} className={button}><DollarSign className="h-4 w-4" />{tr("Record top-up")}</button>}
                   {member.membershipType === 'platinum' && !member.isPrimaryContact && <button type="button" disabled={loyaltyActionId === member.email} onClick={() => action(() => makePrimaryContact(member))} className={button}><UserCheck className="h-4 w-4" />{tr("Make primary contact")}</button>}
                   {['gold', 'silver'].includes(member.membershipType) && <button type="button" onClick={() => action(() => { const start = member.paidFrom || new Date().toISOString().slice(0, 10); setSelectedMembershipPayment(member); setMembershipPaidFrom(start); setMembershipPaidThrough(member.paidThrough || membershipDateAfterMonths(start, member.membershipType === 'gold' ? Number(loyaltySettings.membershipPlans.gold.durationMonths) || 2 : 1)); })} className={button}><CreditCard className="h-4 w-4" />{tr("Record payment")}</button>}
-                  {member.membershipType === 'platinum' && member.organization && member.companyContactEmail && <><button type="button" disabled={copyingPortalFor === `${member.organization}:portal`} onClick={() => action(() => copyCompanyPortalLink(member, 'portal'))} className={button}><Link className="h-4 w-4" />{tr("Copy portal link")}</button><button type="button" disabled={copyingPortalFor === `${member.organization}:join`} onClick={() => action(() => copyCompanyPortalLink(member, 'join'))} className={button}><UserPlus className="h-4 w-4" />{tr("Copy employee signup link")}</button></>}
+                  {member.membershipType === 'platinum' && member.organization && member.companyContactEmail && <><button type="button" disabled={copyingPortalFor === `${member.organization}:portal`} onClick={() => action(() => openCompanyPortal(member))} className={button}><ExternalLink className="h-4 w-4" />{tr("Open company portal")}</button><button type="button" disabled={copyingPortalFor === `${member.organization}:join`} onClick={() => action(() => copyCompanySignupLink(member))} className={button}><UserPlus className="h-4 w-4" />{tr("Copy employee signup link")}</button></>}
                 </div>
                 <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-4"><button type="button" onClick={() => action(() => setMemberPendingRemoval(member))} className="min-h-10 rounded-lg px-3 text-xs font-semibold text-rose-700 hover:bg-rose-50">{tr("Remove member")}</button>{['silver', 'platinum'].includes(member.membershipType) && member.organization && <button type="button" onClick={() => action(() => setCompanyPendingRemoval(member.organization))} className="min-h-10 rounded-lg px-3 text-xs font-semibold text-rose-700 hover:bg-rose-50">{tr("Remove company")}</button>}</div>
               </div>
@@ -9585,10 +9665,10 @@ function AdminPortal({
             <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/55 p-4" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setCompanyPendingRemoval(''); }}>
               <div className="w-full max-w-md space-y-4 rounded-2xl bg-white p-5 shadow-2xl sm:p-6" role="dialog" aria-modal="true" aria-labelledby="remove-company-title">
                 <div className="flex items-start justify-between gap-3">
-                  <div><p className="text-[10px] font-bold uppercase tracking-wider text-rose-700">{tr("Remove corporate account")}</p><h3 id="remove-company-title" className="mt-1 text-lg font-bold text-slate-900">{tr("Remove all members from")} {companyPendingRemoval}?</h3></div>
+                  <div><p className="text-[10px] font-bold uppercase tracking-wider text-rose-700">{tr("Remove corporate account")}</p><h3 id="remove-company-title" className="mt-1 text-lg font-bold text-slate-900">{tr("Remove company")} {companyPendingRemoval}?</h3></div>
                   <button type="button" onClick={() => setCompanyPendingRemoval('')} aria-label={tr("Close remove company dialog")} className="rounded-lg p-2 text-slate-400 hover:bg-slate-100"><X className="h-4 w-4" /></button>
                 </div>
-                <p className="rounded-xl bg-rose-50 p-3 text-xs leading-5 text-rose-950">{tr("This removes every Platinum or Legacy Silver employee enrolled under")} <strong>{companyPendingRemoval}</strong> {tr("from the loyalty program. Each employee will be emailed a removal notice (with the company contact copied, if one is on file). This does not affect past receipts.")}</p>
+                <p className="rounded-xl bg-rose-50 p-3 text-xs leading-5 text-rose-950">{tr("This removes the company portal and all Platinum or Legacy Silver members. Removal notices are emailed to members. Past receipts are unaffected.")}</p>
                 <div className="flex justify-end gap-2 pt-1"><button type="button" onClick={() => setCompanyPendingRemoval('')} className="rounded-lg border border-slate-200 px-4 py-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-50">{tr("Cancel")}</button><button type="button" onClick={removeLoyaltyCompany} disabled={isRemovingLoyaltyEntry} className="rounded-lg bg-rose-800 px-4 py-2.5 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50">{isRemovingLoyaltyEntry ? tr("Removing…") : tr("Remove company")}</button></div>
               </div>
             </div>
@@ -10439,9 +10519,9 @@ function AdminPortal({
                     {(booking.email || booking.phone) && booking.customerType === 'returning' && (
                       <CustomerSnapshot customerName={booking.customerName || ''} email={(booking.email || '').trim().toLowerCase()} phone={booking.phone || ''} onPrintReceipt={printIssuedReceipt} onBookAgain={() => bookAgain(booking)} />
                     )}
-                    <div className="flex flex-wrap gap-2">
-                      <button type="button" disabled={Boolean(cancellingBookingId)} onClick={() => openBookingEditor(booking)} className="rounded-lg border border-emerald-300 px-3 py-2 text-xs font-bold text-emerald-900 disabled:opacity-50">{tr("Edit booking")}</button>
-                      <button type="button" onClick={() => bookAgain(booking)} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-emerald-800 px-3 py-2 text-xs font-bold text-white hover:bg-emerald-900"><RotateCcw aria-hidden="true" className="h-4 w-4" />{tr("Book again")}</button>
+                    <div role="group" aria-label={tr("Appointment actions")} className="flex flex-wrap gap-2">
+                      <button type="button" aria-label={tr("Edit booking")} title={tr("Edit booking")} disabled={Boolean(cancellingBookingId)} onClick={() => openBookingEditor(booking)} className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-emerald-300 text-emerald-900 hover:bg-emerald-50 disabled:opacity-50"><Edit aria-hidden="true" className="h-5 w-5" /></button>
+                      <button type="button" aria-label={tr("Book again")} title={tr("Book again")} onClick={() => bookAgain(booking)} className="inline-flex h-11 w-11 items-center justify-center rounded-lg bg-emerald-800 text-white hover:bg-emerald-900"><RotateCcw aria-hidden="true" className="h-5 w-5" /></button>
                       {dashboardUser.role === 'owner' && !goldMembershipRequested && <EnrollGold
                         name={booking.customerName || ''}
                         email={(booking.email || '').trim().toLowerCase()}
@@ -10453,14 +10533,12 @@ function AdminPortal({
                             ? `Gold member enrolled${cardId}; digital card emailed to ${booking.email}.`
                             : `Gold member enrolled${cardId}, but the card email failed: ${result.emailError || 'check Gmail configuration and retry.'}`);
                           setSelectedCalendarEvent(null);
+                          openLoyaltyView('members', 'gold');
                           setActiveTab('loyalty');
-                          window.setTimeout(() => {
-                            document.getElementById('gold-card-onboarding')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                          }, 0);
                         }}
                       />}
                       {['owner', 'branch_manager', 'branch_receptionist'].includes(dashboardUser.role) && !['Cancelled', 'Completed', 'No Show'].includes(booking.status) && (
-                        <button type="button" disabled={Boolean(cancellingBookingId)} onClick={() => cancelCalendarAppointment(booking)} className="rounded-lg border border-rose-300 px-3 py-2 text-xs font-bold text-rose-800 hover:bg-rose-50 disabled:opacity-50">{tr(cancellingBookingId === booking.id ? "Cancelling..." : "Cancel appointment")}</button>
+                        <button type="button" aria-label={tr(cancellingBookingId === booking.id ? "Cancelling..." : "Cancel appointment")} title={tr(cancellingBookingId === booking.id ? "Cancelling..." : "Cancel appointment")} disabled={Boolean(cancellingBookingId)} onClick={() => cancelCalendarAppointment(booking)} className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-rose-300 text-rose-800 hover:bg-rose-50 disabled:opacity-50"><CalendarX aria-hidden="true" className="h-5 w-5" /></button>
                       )}
                     </div>
                     {booking.autoLinked && (

@@ -10,19 +10,17 @@ import { portalEntry } from '../lib/portal-entry.js';
 import { companyInvitationDraft } from '../lib/company-invitations.js';
 import { createTsLoader } from './helpers/load-ts-module.js';
 
-test('company invitations prepare private recipient lists and the employee signup link', () => {
+test('company invitations prepare drafts with the employee signup link', () => {
   const joinUrl = 'https://example.com/?joinToken=signup-token';
-  const draft = companyInvitationDraft({ recipients: 'first@example.com; second@example.com\nfirst@example.com', organization: 'Example & Co', joinUrl });
-  assert.deepEqual(draft.addresses, ['first@example.com', 'second@example.com']);
-  assert.deepEqual(draft.invalid, []);
+  const draft = companyInvitationDraft({ organization: 'Example & Co', joinUrl });
   for (const link of [draft.gmail, draft.outlook]) {
     const url = new URL(link);
-    assert.equal(url.searchParams.get('bcc'), 'first@example.com,second@example.com');
-    assert.match(url.searchParams.get('body'), /signup-token/);
+    assert.equal(url.searchParams.get('su') || url.searchParams.get('subject'), "Join Example & Co's Platinum wellness program");
+    assert.match(url.searchParams.get('body'), /You're invited to join Example & Co's Platinum wellness program/);
+    assert.ok(url.searchParams.get('body').includes(joinUrl));
     assert.doesNotMatch(url.searchParams.get('body'), /companyToken/);
   }
-  assert.match(decodeURIComponent(draft.mailto), /bcc=first@example.com,second@example.com/);
-  assert.deepEqual(companyInvitationDraft({ recipients: 'bad address', joinUrl }).invalid, ['bad address']);
+  assert.ok(decodeURIComponent(draft.mailto).includes(joinUrl));
 });
 
 test('company portal offers employee invitation drafts without exposing the private portal token', () => {
@@ -35,16 +33,18 @@ test('company portal offers employee invitation drafts without exposing the priv
   const load = createTsLoader({
     react: { ...React, useState(initial) {
       const index = stateIndex++;
-      return React.useState(index === 4 ? data : index === 5 ? false : index === 15 ? 'employee@example.com' : initial);
+      return React.useState(index === 4 ? data : index === 5 ? false : initial);
     } },
   });
   const { CompanyPortal } = load(fileURLToPath(new URL('../src/App.tsx', import.meta.url)), '\nexport { CompanyPortal };\n');
   const html = renderToStaticMarkup(React.createElement(CompanyPortal, { token: 'private-company-token' }));
   assert.match(html, /Invite employees/);
-  assert.match(html, /aria-describedby="invitation-help"/);
-  assert.match(html, /Gmail<\/button>/);
-  assert.match(html, /Outlook<\/button>/);
-  assert.match(html, /mailto:\?bcc=employee%40example.com/);
+  assert.doesNotMatch(html, /invitation-recipients/);
+  assert.match(html, /Gmail<\/a>/);
+  assert.match(html, /Outlook<\/a>/);
+  assert.match(html, /href="https:\/\/mail\.google\.com\/mail\/\?view=cm&amp;fs=1/);
+  assert.match(html, /href="https:\/\/outlook\.office\.com\/mail\/deeplink\/compose\?/);
+  assert.match(html, /mailto:\?subject=/);
   assert.doesNotMatch(html, /private-company-token/);
   assert.ok(html.indexOf('Sign up a new employee') < html.indexOf('Recent activity'));
   assert.match(html, /<details[^>]*><summary[^>]*>Top-up history/);

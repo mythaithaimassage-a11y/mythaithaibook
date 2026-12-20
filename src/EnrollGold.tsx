@@ -83,8 +83,8 @@ export default function EnrollGold({ name, email, phone, durationMonths = 2, onE
 
   return (
     <>
-      <button type="button" onClick={() => { setError(''); setSelectedCard(null); setScannerOpen(false); setOpen(true); }} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-amber-500 px-3 py-2 text-xs font-bold text-white hover:bg-amber-600">
-        <Award aria-hidden="true" className="h-4 w-4" />{tr('Enroll in Gold program')}
+      <button type="button" onClick={() => { setError(''); setSelectedCard(null); setScannerOpen(false); setOpen(true); }} aria-label={tr('Enroll in Gold program')} title={tr('Enroll in Gold program')} className="inline-flex h-11 w-11 items-center justify-center rounded-lg bg-amber-500 text-white hover:bg-amber-600">
+        <Award aria-hidden="true" className="h-5 w-5" />
       </button>
       {open && <dialog ref={dialog} onClose={() => setOpen(false)} className="max-h-[calc(100dvh_-_2rem)] w-[calc(100%_-_2rem)] max-w-md overflow-y-auto rounded-2xl bg-white p-0 shadow-xl backdrop:bg-slate-950/55">
         <div className="flex items-center justify-between border-b border-stone-200 p-5">

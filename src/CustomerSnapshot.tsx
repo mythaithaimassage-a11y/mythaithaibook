@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Award, CalendarCheck, ChevronDown, DollarSign, Maximize2, Megaphone, Package, Star, UserRound, X } from 'lucide-react';
+import { Award, CalendarCheck, ChevronDown, DollarSign, Maximize2, Megaphone, Package, ReceiptText, Star, UserRound, X } from 'lucide-react';
 import CustomerVisits, { type Visit } from './CustomerVisits';
 import { useTranslation } from './localization';
 
@@ -46,8 +46,8 @@ export default function CustomerSnapshot({ customerName, email, phone, onPrintRe
   const engagement = data?.engagement;
   const shortDate = (value: string) => value ? value.slice(0, 10) : '';
 
-  const tiles: Array<{ icon: typeof Star; label: string; value: string; tone: string }> = data ? [
-    { icon: CalendarCheck, label: tr('Visits'), value: last ? `${visits.length} · ${tr('last')} ${last.date}` : '0', tone: 'text-sky-700 bg-sky-100' },
+  const tiles: Array<{ icon: typeof Star; label: string; value: string; detail?: string; tone: string }> = data ? [
+    { icon: CalendarCheck, label: tr('Visits'), value: last ? `${visits.length} · ${last.date}` : '0', detail: last ? `${visits.length} · ${tr('last')} ${last.date}` : '0', tone: 'text-sky-700 bg-sky-100' },
     { icon: UserRound, label: tr('Last therapist'), value: last?.therapistName || tr('Therapist not assigned'), tone: 'text-violet-700 bg-violet-100' },
     { icon: DollarSign, label: tr('Total spent'), value: money(data.statement.totalPaid), tone: 'text-emerald-700 bg-emerald-100' },
     { icon: Package, label: tr('Package'), value: packageVisit?.package ? `${packageVisit.package.balance} ${tr('left')}` : tr('None'), tone: 'text-amber-700 bg-amber-100' },
@@ -57,11 +57,11 @@ export default function CustomerSnapshot({ customerName, email, phone, onPrintRe
   ] : [];
 
   const tileGrid = () => (
-    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,140px),1fr))] gap-2">
-      {tiles.map(({ icon: Icon, label, value, tone }) => (
-        <div key={label} className="flex items-center gap-2 rounded-lg bg-white px-2.5 py-2 shadow-sm ring-1 ring-slate-100">
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,150px),1fr))] gap-2">
+      {tiles.map(({ icon: Icon, label, value, detail, tone }) => (
+        <div key={label} role="group" aria-label={`${label}: ${detail || value}`} title={`${label}: ${detail || value}`} className="flex min-h-11 items-center gap-2 rounded-lg bg-white px-2 py-1.5 shadow-sm ring-1 ring-slate-100">
           <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${tone}`}><Icon aria-hidden="true" className="h-4 w-4" /></span>
-          <span className="min-w-0"><span className="block text-[10px] font-bold uppercase text-slate-400">{label}</span><span className="block text-xs font-bold leading-4 text-slate-800">{value}</span></span>
+          <span className="min-w-0 break-words text-xs font-bold leading-4 text-slate-800">{value}</span>
         </div>
       ))}
     </div>
@@ -72,10 +72,10 @@ export default function CustomerSnapshot({ customerName, email, phone, onPrintRe
       {!data && !failed && <p role="status" className="text-xs text-slate-500">{tr('Loading visits...')}</p>}
       {failed && <p className="text-xs text-slate-500">{tr('Unable to load visit history.')}</p>}
       {data && tileGrid()}
-      <button type="button" onClick={() => setExpanded(true)} className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg bg-sky-700 px-3 py-2 text-xs font-bold text-white hover:bg-sky-800"><Maximize2 aria-hidden="true" className="h-4 w-4" />{tr('Open full customer dashboard')}</button>
-      <button type="button" aria-expanded={open} aria-controls="customer-visit-history" onClick={() => setOpen((value) => !value)} className="mt-3 flex min-h-11 w-full items-center justify-between gap-3 rounded-lg border border-sky-700 bg-white px-3 py-2 text-left text-xs font-bold text-sky-900 hover:bg-sky-50">
-        <span>{tr('Receipt summary & visit history')}</span><ChevronDown aria-hidden="true" className={`h-4 w-4 transition ${open ? 'rotate-180' : ''}`} />
-      </button>
+      <div className="mt-2 flex justify-end gap-2">
+        <button type="button" onClick={() => setExpanded(true)} aria-label={tr('Open full customer dashboard')} title={tr('Open full customer dashboard')} className="inline-flex h-11 w-11 items-center justify-center rounded-lg bg-sky-700 text-white hover:bg-sky-800"><Maximize2 aria-hidden="true" className="h-5 w-5" /></button>
+        <button type="button" aria-label={tr('Receipt summary & visit history')} title={tr('Receipt summary & visit history')} aria-expanded={open} aria-controls="customer-visit-history" onClick={() => setOpen((value) => !value)} className="inline-flex h-11 items-center justify-center gap-1 rounded-lg border border-sky-700 bg-white px-2.5 text-sky-900 hover:bg-sky-50"><ReceiptText aria-hidden="true" className="h-5 w-5" /><ChevronDown aria-hidden="true" className={`h-3.5 w-3.5 transition ${open ? 'rotate-180' : ''}`} /></button>
+      </div>
       <div id="customer-visit-history" hidden={!open}>{open && <div className="mt-3"><CustomerVisits customerName={customerName} email={email} phone={phone} onPrintReceipt={onPrintReceipt} onBookAgain={onBookAgain} /></div>}</div>
       {expanded && <dialog ref={dialog} onClose={() => setExpanded(false)} onClick={(event) => { if (event.target === event.currentTarget) setExpanded(false); }} className="m-auto w-[calc(100%_-_2rem)] max-w-5xl rounded-2xl bg-white p-0 shadow-2xl backdrop:bg-slate-950/60">
         <div className="flex items-center justify-between bg-gradient-to-r from-slate-950 to-emerald-900 px-5 py-4 text-white">

@@ -71,9 +71,10 @@ test('owner navigation retains each section once and identifies the current page
   const html = render('schedule', 'en', { mobileNavOpen: true });
   const shortcuts = html.match(/<nav aria-label="(?:Owner|Staff) dashboard shortcuts"[\s\S]*?<\/nav>/)?.[0];
   assert.ok(shortcuts);
-  assert.match(shortcuts, /aria-current="page"[^>]*>[\s\S]*?Home/);
   assert.match(shortcuts, /Booking Calendar/);
   assert.match(shortcuts, /Sales &amp; reports/);
+  assert.match(shortcuts, /Loyalty program/);
+  assert.match(shortcuts, /Schedule &amp; time off/);
   assert.match(shortcuts, /aria-expanded="true" aria-controls="mobile-dashboard-menu"/);
   const menu = html.match(/<nav id="mobile-dashboard-menu"[\s\S]*?<\/nav>/)?.[0];
   assert.ok(menu);
@@ -129,6 +130,7 @@ test('owner sidebar groups toggle and open for the current page', () => {
   const tree = () => { index = 0; effects = []; return InteractivePortal({ ...props, lang: 'en' }); };
   const group = (root, name) => walk(root, (node) => node.type === 'details' && walk(node.props.children, (child) => child.type === 'span' && child.props.children === name));
   let root = tree();
+  effects.find((effect) => effect.toString().includes('activeNavigationSection'))();
   assert.equal(group(root, 'Manage').props.open, false);
   group(root, 'Manage').props.onToggle({ currentTarget: { open: true } });
   root = tree();
@@ -136,7 +138,7 @@ test('owner sidebar groups toggle and open for the current page', () => {
   group(root, 'Manage').props.onToggle({ currentTarget: { open: false } });
   root = tree();
   assert.equal(group(root, 'Manage').props.open, false);
-  values.activeTab = 'loyalty';
+  values.activeTab = 'marketing';
   tree();
   effects.find((effect) => effect.toString().includes('activeNavigationSection'))();
   assert.equal(values.sidebarOpenSections.Grow, true);
@@ -526,13 +528,17 @@ test('appointment details offer localized cancellation to staff only for active 
   for (const role of ['owner', 'branch_manager', 'branch_receptionist']) {
     const selectedCalendarEvent = { id: 'event', booking: { ...booking, email: '', status: 'Confirmed' }, localTime: booking.time };
     const user = { dashboardUser: { role, branchIds: ['1'] } };
-    assert.match(render('calendar', 'en', { selectedCalendarEvent }, user), />Cancel appointment<\/button>/);
-    assert.match(render('calendar', 'th', { selectedCalendarEvent }, user), />ยกเลิกนัดหมาย<\/button>/);
+    const details = render('calendar', 'en', { selectedCalendarEvent }, user);
+    assert.match(details, /aria-label="Cancel appointment" title="Cancel appointment"/);
+    assert.match(details, /aria-label="Edit booking" title="Edit booking"/);
+    assert.match(details, /aria-label="Book again" title="Book again"/);
+    assert.doesNotMatch(details, />Cancel appointment<\/button>|>Edit booking<\/button>|>Book again<\/button>/);
+    assert.match(render('calendar', 'th', { selectedCalendarEvent }, user), /aria-label="ยกเลิกนัดหมาย" title="ยกเลิกนัดหมาย"/);
     const busy = render('calendar', 'en', { selectedCalendarEvent, cancellingBookingId: booking.id }, user);
-    assert.match(busy, /<button[^>]*disabled=""[^>]*>Cancelling\.\.\.<\/button>/);
+    assert.match(busy, /<button[^>]*aria-label="Cancelling\.\.\."[^>]*disabled=""/);
     for (const status of ['Cancelled', 'Completed', 'No Show']) {
       const event = { ...selectedCalendarEvent, booking: { ...booking, status } };
-      assert.doesNotMatch(render('calendar', 'en', { selectedCalendarEvent: event }, user), />Cancel appointment<\/button>/);
+      assert.doesNotMatch(render('calendar', 'en', { selectedCalendarEvent: event }, user), /aria-label="Cancel appointment"/);
     }
   }
 });
@@ -861,8 +867,10 @@ test('owner menu toggles, closes after navigation and supports Escape without bo
   });
   assert.equal(preventedEscape, true, 'Closing the menu must not also exit fullscreen');
   assert.equal(values.mobileNavOpen, false);
-  walk(fullscreenPanel(), (node) => node.props?.['aria-label'] === 'Home').props.onClick();
-  assert.equal(values.activeTab, 'schedule', 'Home works without using Exit fullscreen');
+  walk(fullscreenPanel(), (node) => node.props?.id === 'dashboard-all-sections').props.onClick();
+  const reopenedMenu = walk(fullscreenPanel(), (node) => node.props?.id === 'mobile-dashboard-menu');
+  walk(reopenedMenu, (node) => node.props?.['aria-label'] === 'Home').props.onClick();
+  assert.equal(values.activeTab, 'schedule', 'Home remains available in All sections without using Exit fullscreen');
   assert.equal(values.mobileNavOpen, false);
 });
 
@@ -876,7 +884,7 @@ test('managers and receptionists can edit bookings and issue receipts without ma
     assert.doesNotMatch(schedule, />Clear</);
     const details = render('calendar', 'en', { selectedCalendarEvent: { id: 'event', booking, localTime: booking.time } }, user);
     assert.doesNotMatch(details, /Manual discount|Confirm reconciliation/);
-    assert.match(details, />Edit booking</);
+    assert.match(details, /aria-label="Edit booking"/);
     assert.doesNotMatch(details, /Log a quick note about this appointment/);
   }
 });
@@ -1016,16 +1024,15 @@ test('Platinum member management and enrollment keep payment explicit', () => {
   };
   const dashboard = { summary: { members: 1, availablePoints: 0, pendingVisits: 0 }, members: [member], eligibleBookings: [], transactions: [] };
   const form = { name: '', email: '', phone: '', membershipType: 'platinum', organization: '', companyId: '', companyContactEmail: '', paidThrough: '', initialTopUpPaid: false, isPrimaryOwner: false };
-  const employeeHtml = render('loyalty', 'en', { loyaltyDashboard: dashboard, loyaltyOnboardingType: 'platinum', newLoyaltyMember: form });
-  assert.match(employeeHtml, /href="#loyalty-members"/);
-  assert.match(employeeHtml, /<summary[^>]*>Program settings<\/summary>/);
+  const employeeHtml = render('loyalty', 'en', { loyaltyDashboard: dashboard, loyaltyView: 'members', loyaltyOnboardingType: 'platinum', newLoyaltyMember: form });
+  assert.match(employeeHtml, /id="loyalty-members"/);
   assert.match(employeeHtml, /aria-label="Manage Company Contact"/);
   const memberList = employeeHtml.match(/<section id="loyalty-members"[\s\S]*?<\/section>/)[0];
-  for (const action of ['Record top-up', 'Copy portal link', 'Copy employee signup link', 'Remove member', 'Remove company']) {
+  for (const action of ['Record top-up', 'Open company portal', 'Copy employee signup link', 'Remove member', 'Remove company']) {
     assert.doesNotMatch(memberList, new RegExp(action));
   }
   const managedHtml = render('loyalty', 'en', { loyaltyDashboard: dashboard, managedLoyaltyMember: member });
-  for (const action of ['Record top-up', 'Copy portal link', 'Copy employee signup link', 'Remove member', 'Remove company']) assert.match(managedHtml, new RegExp(`>${action}</button>`));
+  for (const action of ['Record top-up', 'Open company portal', 'Copy employee signup link', 'Remove member', 'Remove company']) assert.match(managedHtml, new RegExp(`>${action}</button>`));
   assert.doesNotMatch(employeeHtml, /Payment confirmed:/);
   const primaryHtml = render('loyalty', 'en', { loyaltyDashboard: dashboard, loyaltyOnboardingType: 'platinum', newLoyaltyMember: { ...form, isPrimaryOwner: true } });
   assert.match(primaryHtml, /Payment confirmed:/);
@@ -1041,7 +1048,7 @@ test('member management exposes only actions for the selected plan', () => {
   assert.match(gold, /Record payment/);
   assert.match(gold, /MTT-123/);
   assert.match(gold, /Open Gold card/);
-  assert.doesNotMatch(gold, /Record top-up|Remove company|Copy portal link/);
+  assert.doesNotMatch(gold, /Record top-up|Remove company|Open company portal/);
   const silver = dialogFor({ ...base, membershipType: 'silver', organization: 'Silver Company' });
   assert.match(silver, /Record payment/);
   assert.match(silver, /Remove company/);
@@ -1052,18 +1059,111 @@ test('member management exposes only actions for the selected plan', () => {
   assert.doesNotMatch(platinum, /Record payment|Make primary contact/);
   const employee = dialogFor({ ...base, membershipType: 'platinum', organization: 'Platinum Company', isPrimaryContact: false });
   assert.match(employee, /Make primary contact/);
-  assert.doesNotMatch(employee, /Record top-up|Copy portal link/);
+  assert.doesNotMatch(employee, /Record top-up|Open company portal/);
   const standard = dialogFor({ ...base, membershipType: 'regular', tier: 'Member' });
   assert.match(standard, /Redeem points/);
   assert.match(standard, /Remove member/);
   assert.doesNotMatch(standard, /Record payment|Record top-up|Remove company/);
 });
 
+test('loyalty views separate Gold, company management, and visit confirmation', () => {
+  const member = (name, email, membershipType, organization = '', extra = {}) => ({ name, email, membershipType, organization, pointsBalance: 0, lifetimePoints: 0, prepaidHoursBalance: 7.5, membershipActive: true, membershipDiscountPercent: 10, transactions: [], ...extra });
+  const dashboard = {
+    summary: { members: 4, availablePoints: 0, pendingVisits: 1 },
+    companies: [{ organization: 'Empty Company', companyId: 'EMPTY', companyContactEmail: 'empty@example.com' }],
+    members: [
+      member('Primary Contact', 'primary@example.com', 'platinum', 'Example Company', { isPrimaryContact: true, companyContactEmail: 'contact@example.com' }),
+      member('Company Employee', 'employee@example.com', 'platinum', ' example company '),
+      member('Other Employee', 'other@example.com', 'platinum', 'Example Company Extended', { prepaidHoursBalance: 4 }),
+      member('Gold Customer', 'gold@example.com', 'gold'),
+    ],
+    eligibleBookings: [{ id: 'TEST-VISIT', customerName: 'Gold Customer', email: 'gold@example.com', date: '2026-12-20', serviceName: 'Massage', paidAmount: 100, points: 100 }],
+    transactions: [],
+  };
+  const overview = render('loyalty', 'en', { loyaltyDashboard: dashboard });
+  assert.match(overview, /Gold customers/);
+  assert.match(overview, /Platinum companies/);
+  assert.doesNotMatch(overview, /id="loyalty-members"|TEST-VISIT/);
+  const visits = render('loyalty', 'en', { loyaltyDashboard: dashboard, loyaltyView: 'visits' });
+  assert.match(visits, /TEST-VISIT/);
+  assert.match(visits, /Confirm &amp; award/);
+  assert.doesNotMatch(visits, /id="loyalty-members"/);
+  const companies = render('loyalty', 'en', { loyaltyDashboard: dashboard, loyaltyView: 'companies' });
+  assert.match(companies, /aria-label="Manage Example Company"/);
+  assert.match(companies, /aria-label="Open portal for Example Company"/);
+  assert.match(companies, /aria-label="Open portal for Empty Company"/);
+  assert.match(companies, /aria-label="Manage Empty Company"/);
+  assert.match(companies, /7\.50 hrs shared/);
+  assert.doesNotMatch(companies, /15\.00 hrs shared/);
+  assert.match(companies, /No primary contact/);
+  const employees = render('loyalty', 'en', { loyaltyDashboard: dashboard, loyaltyView: 'members', loyaltyMemberTypeFilter: 'platinum', loyaltyCompanyFilter: 'Example Company' });
+  const list = employees.match(/<section id="loyalty-members"[\s\S]*?<\/section>/)[0];
+  assert.match(list, /Primary Contact/);
+  assert.match(list, /Company Employee/);
+  assert.doesNotMatch(list, /Other Employee|Gold Customer/);
+  const gold = render('loyalty', 'en', { loyaltyDashboard: dashboard, loyaltyView: 'members', loyaltyMemberTypeFilter: 'gold' });
+  const goldList = gold.match(/<section id="loyalty-members"[\s\S]*?<\/section>/)[0];
+  assert.match(goldList, /Gold Customer/);
+  assert.doesNotMatch(goldList, /Primary Contact/);
+  const emptyCompany = render('loyalty', 'en', { loyaltyDashboard: dashboard, loyaltyView: 'companies', managedLoyaltyCompany: { name: 'Empty Company', companyId: 'EMPTY', companyContactEmail: 'empty@example.com', members: [] } });
+  const emptyDialog = emptyCompany.match(/<dialog[^>]*aria-labelledby="manage-company-title"[\s\S]*?<\/dialog>/)[0];
+  assert.match(emptyDialog, /Add primary contact/);
+  assert.match(emptyDialog, /Open company portal/);
+  assert.match(emptyDialog, /Remove company/);
+});
+
+test('company portal opens immediately and handles blocked tabs and invalid links', async () => {
+  const start = source.indexOf('  const requestCompanyPortalLinks = async (member) => {');
+  const end = source.indexOf('  const applyGoogleAdsPreset =', start);
+  assert.ok(start >= 0 && end > start);
+  const portalUrl = 'https://example.com/?companyToken=private-token';
+  const member = { organization: 'Example Company', companyId: 'company-id', companyContactEmail: 'contact@example.com' };
+  for (const mode of ['new-tab', 'blocked', 'invalid', 'request-failed']) {
+    const events = [];
+    const popup = { opener: {}, closed: false, location: { replace: (url) => events.push(['navigate-tab', url]) }, close() { this.closed = true; events.push(['close']); } };
+    let finishRequest;
+    const request = new Promise((resolve) => { finishRequest = resolve; });
+    const errors = [];
+    const { openCompanyPortal } = vm.runInNewContext(`${source.slice(start, end)}\n({ openCompanyPortal })`, {
+      URL, Error,
+      window: { open: () => { events.push(['open']); return mode === 'blocked' ? null : popup; }, location: { origin: 'https://example.com', assign: (url) => events.push(['navigate-current', url]) } },
+      fetch: async (url, options) => { events.push(['fetch', url, JSON.parse(options.body)]); return request; },
+      setLoyaltyError: (value) => { if (value) errors.push(value); }, setLoyaltyNotice() {}, setCopyingPortalFor() {},
+    });
+    const pending = openCompanyPortal(member);
+    assert.equal(events[0][0], 'open');
+    assert.equal(events[1][0], 'fetch');
+    assert.equal(events[1][1], '/api/booking?view=company-portal-link');
+    assert.equal(events[1][2].organization, member.organization);
+    finishRequest({ ok: mode !== 'request-failed', json: async () => ({ portalUrl: mode === 'invalid' ? 'https://other.example/?companyToken=private-token' : portalUrl }) });
+    await pending;
+    if (mode === 'new-tab') { assert.equal(popup.opener, null); assert.deepEqual(events[2], ['navigate-tab', portalUrl]); }
+    if (mode === 'blocked') assert.deepEqual(events[2], ['navigate-current', portalUrl]);
+    if (mode === 'invalid' || mode === 'request-failed') { assert.equal(popup.closed, true); assert.equal(events[2][0], 'close'); assert.equal(errors.length, 1); }
+  }
+});
+
+test('employee signup sharing copies the restricted link rather than the private portal link', async () => {
+  const start = source.indexOf('  const requestCompanyPortalLinks = async (member) => {');
+  const end = source.indexOf('  const applyGoogleAdsPreset =', start);
+  assert.ok(start >= 0 && end > start);
+  let copied = '';
+  let error = '';
+  const { copyCompanySignupLink } = vm.runInNewContext(`${source.slice(start, end)}\n({ copyCompanySignupLink })`, {
+    fetch: async () => ({ ok: true, json: async () => ({ portalUrl: 'https://example.com/?companyToken=private-token', joinUrl: 'https://example.com/?joinToken=signup-token' }) }),
+    navigator: { clipboard: { writeText: async (value) => { copied = value; } } },
+    setLoyaltyError: (value) => { error = value; }, setLoyaltyNotice() {}, setCopyingPortalFor() {}, message: (value) => value, Error,
+  });
+  await copyCompanySignupLink({ organization: 'Example Company', companyId: 'company-id', companyContactEmail: 'contact@example.com' });
+  assert.equal(error, '');
+  assert.equal(copied, 'https://example.com/?joinToken=signup-token');
+});
+
 test('plan filters and member management lead to existing confirmation dialogs', () => {
   let index = 0;
   const platinum = { name: 'Platinum Contact', email: 'platinum@example.com', membershipType: 'platinum', organization: 'Example Company', companyContactEmail: 'contact@example.com', isPrimaryContact: true, membershipActive: false, prepaidHoursBalance: 0, pointsBalance: 0, lifetimePoints: 0, transactions: [] };
   const gold = { name: 'Gold Member', email: 'gold@example.com', membershipType: 'gold', membershipActive: false, pointsBalance: 0, lifetimePoints: 0, transactions: [] };
-  const values = { activeTab: 'loyalty', hasLoadedBusinessProfile: true, loyaltyDashboard: { summary: { members: 2, availablePoints: 0, pendingVisits: 0 }, members: [platinum, gold], eligibleBookings: [], transactions: [] } };
+  const values = { activeTab: 'loyalty', loyaltyView: 'members', hasLoadedBusinessProfile: true, loyaltyDashboard: { summary: { members: 2, availablePoints: 0, pendingVisits: 0 }, companies: [{ organization: 'Empty Company', companyId: 'EMPTY', companyContactEmail: 'empty@example.com' }], members: [platinum, gold], eligibleBookings: [], transactions: [] } };
   const interactionLoad = createTsLoader({
     react: { ...React, useState(initial) { const name = states[index++]; if (!Object.prototype.hasOwnProperty.call(values, name)) values[name] = typeof initial === 'function' ? initial() : initial; return [values[name], (value) => { values[name] = typeof value === 'function' ? value(values[name]) : value; }]; }, useEffect() {}, useMemo(compute) { return compute(); }, useRef(current) { return { current }; } },
     'react-dom': { ...ReactDOM, createPortal: (node) => node },
@@ -1095,6 +1195,36 @@ test('plan filters and member management lead to existing confirmation dialogs',
   assert.equal(values.managedLoyaltyMember, null);
   assert.equal(values.companyPendingRemoval, 'Example Company');
   assert.ok(walk(tree(), (node) => node.props?.['aria-labelledby'] === 'remove-company-title'));
+  values.companyPendingRemoval = '';
+  values.loyaltyView = 'overview';
+  walk(tree(), (node) => node.type === 'button' && Array.isArray(node.props.children) && node.props.children.includes('Platinum companies')).props.onClick();
+  assert.equal(values.loyaltyView, 'companies');
+  walk(tree(), (node) => node.props?.['aria-label'] === 'Manage Empty Company').props.onClick();
+  assert.equal(values.managedLoyaltyCompany.name, 'Empty Company');
+  const companyDialog = walk(tree(), (node) => node.props?.['aria-labelledby'] === 'manage-company-title');
+  walk(companyDialog, (node) => node.type === 'button' && Array.isArray(node.props.children) && node.props.children.includes('Add primary contact')).props.onClick();
+  assert.equal(values.managedLoyaltyCompany, null);
+  assert.equal(values.loyaltyOnboardingType, 'platinum');
+  assert.equal(values.newLoyaltyMember.organization, 'Empty Company');
+  assert.equal(values.newLoyaltyMember.companyId, 'EMPTY');
+  assert.equal(values.newLoyaltyMember.companyContactEmail, 'empty@example.com');
+  assert.equal(values.newLoyaltyMember.isPrimaryOwner, true);
+  walk(tree(), (node) => node.props?.['aria-label'] === 'Close onboarding').props.onClick();
+  walk(tree(), (node) => node.props?.['aria-label'] === 'Manage Example Company').props.onClick();
+  const activeCompanyDialog = walk(tree(), (node) => node.props?.['aria-labelledby'] === 'manage-company-title');
+  walk(activeCompanyDialog, (node) => node.type === 'button' && Array.isArray(node.props.children) && node.props.children.includes('Manage contact')).props.onClick();
+  assert.equal(values.managedLoyaltyMember, platinum);
+  walk(tree(), (node) => node.props?.['aria-label'] === 'Close member details').props.onClick();
+  const exampleRow = walk(tree(), (node) => node.type === 'tr' && walk(node, (child) => child.props?.['aria-label'] === 'Manage Example Company'));
+  walk(exampleRow, (node) => node.type === 'button' && node.props.children === 'Employees').props.onClick();
+  assert.equal(values.loyaltyView, 'members');
+  assert.equal(values.loyaltyMemberTypeFilter, 'platinum');
+  assert.equal(values.loyaltyCompanyFilter, 'Example Company');
+  walk(tree(), (node) => node.type === 'button' && Array.isArray(node.props.children) && node.props.children.includes('Back to companies')).props.onClick();
+  assert.equal(values.loyaltyView, 'companies');
+  assert.equal(values.loyaltyCompanyFilter, '');
+  walk(tree(), (node) => node.type === 'button' && Array.isArray(node.props.children) && node.props.children.includes('Back to loyalty')).props.onClick();
+  assert.equal(values.loyaltyView, 'overview');
 });
 
 test('Gold and Platinum onboarding use separate dialogs and Gold offers card scanning', () => {

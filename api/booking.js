@@ -13,6 +13,7 @@ import { syncWixCalendarBatch } from '../lib/wix-calendar.js';
 import { searchBookingCustomers } from '../lib/customer-search.js';
 import { customerStatement, statementEmail, statementMimeMessage } from '../lib/customer-statement.js';
 import { customerTypeForBooking } from '../lib/customer-type.js';
+import { loyaltyCompanyDirectory } from '../lib/loyalty-companies.js';
 import { isCoupleCandidate, branchesMatch } from '../lib/couple-pairing.js';
 import { applySavedTherapistAliases, parseTherapistAliases, planTherapistRename, readTherapistAliases, renameTherapistBookingBatch, renameTherapistLabel, saveTherapistAlias } from '../lib/therapist-rename.js';
 import { sendGmailMessage } from '../lib/gmail.js';
@@ -7073,11 +7074,12 @@ export default async function handler(req, res) {
       await ensureLoyaltyTables();
       const settings = await getLoyaltySettings();
       const bigquery = getBigQueryClient();
-      const [membersResult, ledgerResult, bookingsResult, goldCardsResult] = await Promise.all([
+      const [membersResult, ledgerResult, bookingsResult, goldCardsResult, companiesResult] = await Promise.all([
         bqLoyaltyValuesGet('LoyaltyMembers!A:L'),
         bqLoyaltyValuesGet('LoyaltyLedger!A:J'),
         bqFetchBookingRows(bigquery),
         bqLoyaltyValuesGet('LoyaltyGoldCards!A:F'),
+        bqLoyaltyValuesGet('LoyaltyCompanies!A:C'),
       ]);
       const memberRows = (membersResult.data.values || []).slice(1).filter((row) => row[0]);
       const ledgerRows = (ledgerResult.data.values || []).slice(1).filter((row) => row[0]);
@@ -7254,6 +7256,7 @@ export default async function handler(req, res) {
       return res.status(200).json({
         settings,
         members: members.sort((a, b) => a.name.localeCompare(b.name)),
+        companies: loyaltyCompanyDirectory((companiesResult.data.values || []).slice(1)),
         eligibleBookings,
         customerDirectory: [...customerDirectory.values()]
           .filter((customer) => !membersByEmail.has(customer.email))
@@ -7705,7 +7708,13 @@ export default async function handler(req, res) {
           ['silver', 'platinum'].includes(String(row[5] || '').toLowerCase()) &&
           String(row[6] || '').trim().toLowerCase() === organization.toLowerCase(),
         );
-      if (!matches.length) return res.status(404).json({ message: 'No company members were found for that organization name.' });
+      if (!matches.length) {
+        const companyRows = await getCompanyPortalRows(sheets);
+        const companyRowIndex = companyRows.findIndex((row, index) => index > 0 && normalizeOrganizationKey(row[0]) === normalizeOrganizationKey(organization));
+        if (companyRowIndex < 1) return res.status(404).json({ message: 'No company members were found for that organization name.' });
+        await bqLoyaltyDeleteRows('LoyaltyCompanies', [companyRowIndex + 1]);
+        return res.status(200).json({ organization, removedCount: 0, removedEmails: [], emailsSent: 0, emailsFailed: 0 });
+      }
       const removedEmails = matches.map(({ row }) => normalizeLoyaltyEmail(row[0]));
       const companyContactEmail = matches.find(({ row }) => row[9])?.row[9] || '';
       await bqLoyaltyDeleteRows('LoyaltyMembers', matches.map(({ rowNumber }) => rowNumber));
