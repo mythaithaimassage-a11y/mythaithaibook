@@ -7,6 +7,48 @@ import { build } from 'esbuild';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { portalEntry } from '../lib/portal-entry.js';
+import { companyInvitationDraft } from '../lib/company-invitations.js';
+import { createTsLoader } from './helpers/load-ts-module.js';
+
+test('company invitations prepare private recipient lists and the employee signup link', () => {
+  const joinUrl = 'https://example.com/?joinToken=signup-token';
+  const draft = companyInvitationDraft({ recipients: 'first@example.com; second@example.com\nfirst@example.com', organization: 'Example & Co', joinUrl });
+  assert.deepEqual(draft.addresses, ['first@example.com', 'second@example.com']);
+  assert.deepEqual(draft.invalid, []);
+  for (const link of [draft.gmail, draft.outlook]) {
+    const url = new URL(link);
+    assert.equal(url.searchParams.get('bcc'), 'first@example.com,second@example.com');
+    assert.match(url.searchParams.get('body'), /signup-token/);
+    assert.doesNotMatch(url.searchParams.get('body'), /companyToken/);
+  }
+  assert.match(decodeURIComponent(draft.mailto), /bcc=first@example.com,second@example.com/);
+  assert.deepEqual(companyInvitationDraft({ recipients: 'bad address', joinUrl }).invalid, ['bad address']);
+});
+
+test('company portal offers employee invitation drafts without exposing the private portal token', () => {
+  const data = {
+    organization: 'Example Company', joinUrl: 'https://example.com/?joinToken=signup-token',
+    totals: { employeeCount: 1, hoursBalance: 2, hoursToppedUpAllTime: 2, hoursUsedAllTime: 0 },
+    employees: [{ name: 'Owner', email: 'owner@example.com', isPrimaryContact: true }], usage: [], topUps: [],
+  };
+  let stateIndex = 0;
+  const load = createTsLoader({
+    react: { ...React, useState(initial) {
+      const index = stateIndex++;
+      return React.useState(index === 4 ? data : index === 5 ? false : index === 15 ? 'employee@example.com' : initial);
+    } },
+  });
+  const { CompanyPortal } = load(fileURLToPath(new URL('../src/App.tsx', import.meta.url)), '\nexport { CompanyPortal };\n');
+  const html = renderToStaticMarkup(React.createElement(CompanyPortal, { token: 'private-company-token' }));
+  assert.match(html, /Invite employees/);
+  assert.match(html, /aria-describedby="invitation-help"/);
+  assert.match(html, /Gmail<\/button>/);
+  assert.match(html, /Outlook<\/button>/);
+  assert.match(html, /mailto:\?bcc=employee%40example.com/);
+  assert.doesNotMatch(html, /private-company-token/);
+  assert.ok(html.indexOf('Sign up a new employee') < html.indexOf('Recent activity'));
+  assert.match(html, /<details[^>]*><summary[^>]*>Top-up history/);
+});
 
 test('public entry points never expose staff navigation', () => {
   for (const path of ['/', '', '/public', '/OWNER', '/owner-extra', '/therapist/other', `/card/${'A'.repeat(43)}`]) {
