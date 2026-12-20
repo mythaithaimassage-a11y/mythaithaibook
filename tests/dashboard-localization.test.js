@@ -155,6 +155,116 @@ test('owner sidebar groups toggle and open for the current page', () => {
   assert.equal(group(tree(), 'Grow').props.open, true);
 });
 
+test('weekly schedules and time off open focused dialogs and cancel without changing staff', () => {
+  let index = 0;
+  const first = { id: 1, name: 'Tanya', active: true, schedule: { mon: 1 }, workingHours: { mon: { startTime: '10:00', endTime: '20:00' } }, repeat: { mode: 'always' } };
+  const second = { id: 2, name: 'Alex', active: true, schedule: {}, branches: [1] };
+  const values = { activeTab: 'work-schedule', hasLoadedBusinessProfile: true, therapistForm: [first, second] };
+  const interactionLoad = createTsLoader({
+    react: { ...React, useState(initial) { const name = states[index++]; if (!Object.prototype.hasOwnProperty.call(values, name)) values[name] = typeof initial === 'function' ? initial() : initial; return [values[name], (value) => { values[name] = typeof value === 'function' ? value(values[name]) : value; }]; }, useEffect() {}, useMemo(compute) { return compute(); }, useRef(current) { return { current }; } },
+    'react-dom': { ...ReactDOM, createPortal: (node) => node },
+    './useTherapistAvailability': { __esModule: true, default: () => ({ therapistIds: new Set(), loading: false, error: '' }) },
+    './localization': { useTranslation: () => ({ translate: createTranslator('en'), locale: 'en-CA', formatTime: (value) => value }), message, createTranslator },
+  });
+  const { AdminPortal: InteractivePortal } = interactionLoad(appPath, '\nexport { AdminPortal };\n');
+  const walk = (node, predicate) => {
+    if (!node || typeof node !== 'object') return undefined;
+    if (Array.isArray(node)) return node.map((child) => walk(child, predicate)).find(Boolean);
+    return predicate(node) ? node : walk(node.props?.children, predicate);
+  };
+  const tree = () => { index = 0; return InteractivePortal({ ...props, therapists: [first, second], lang: 'en' }); };
+  let root = tree();
+  assert.ok(walk(root, (node) => node.props?.['aria-label'] === 'Edit weekly schedule for Tanya'));
+  assert.ok(walk(root, (node) => node.props?.['aria-label'] === 'Edit weekly schedule for Alex'));
+  assert.ok(walk(root, (node) => node.props?.children === 'Default schedule'));
+  assert.equal(walk(root, (node) => node.props?.['aria-labelledby'] === 'weekly-schedule-title'), undefined);
+  walk(root, (node) => node.props?.['aria-label'] === 'Edit weekly schedule for Tanya').props.onClick();
+  root = tree();
+  const editor = walk(root, (node) => node.props?.['aria-labelledby'] === 'weekly-schedule-title');
+  assert.ok(editor);
+  assert.equal(walk(editor, (node) => node.props?.['aria-label'] === 'Alex Mon Branch'), undefined);
+  walk(editor, (node) => node.props?.['aria-label'] === 'Tanya Mon Branch').props.onChange({ target: { value: '2' } });
+  walk(tree(), (node) => node.props?.['aria-label'] === 'Tanya Mon start time').props.onChange({ target: { value: '08:00' } });
+  assert.equal(values.therapistForm[0].schedule.mon, 2);
+  assert.equal(values.therapistForm[0].workingHours.mon.startTime, '08:00');
+  const openEditor = walk(tree(), (node) => node.props?.['aria-labelledby'] === 'weekly-schedule-title');
+  walk(openEditor, (node) => node.type === 'button' && node.props.children === 'Cancel').props.onClick();
+  assert.equal(values.weeklyScheduleEditing, null);
+  assert.equal(values.therapistForm[0].schedule.mon, 1);
+  assert.equal(values.therapistForm[0].workingHours.mon.startTime, '10:00');
+  assert.equal(values.therapistForm[1], second);
+  walk(tree(), (node) => node.props?.['aria-label'] === 'Edit weekly schedule for Alex').props.onClick();
+  const secondEditor = walk(tree(), (node) => node.props?.['aria-labelledby'] === 'weekly-schedule-title');
+  walk(secondEditor, (node) => node.props?.['aria-label'] === 'Alex Mon Branch').props.onChange({ target: { value: '1' } });
+  let escapePrevented = false;
+  walk(tree(), (node) => node.props?.['aria-labelledby'] === 'weekly-schedule-title').props.onCancel({ preventDefault() { escapePrevented = true; } });
+  assert.equal(escapePrevented, true);
+  assert.equal(values.weeklyScheduleEditing, null);
+  assert.equal(values.therapistForm[1].schedule.mon, undefined);
+  walk(tree(), (node) => node.props?.['aria-label'] === 'Add block').props.onClick();
+  const timeOff = walk(tree(), (node) => node.props?.['aria-labelledby'] === 'unavailability-dialog-title');
+  assert.ok(timeOff);
+  const scope = walk(timeOff, (node) => node.type === 'select' && node.props.value === 'business');
+  scope.props.onChange({ target: { value: 'therapist' } });
+  assert.equal(values.unavailabilityForm.scope, 'therapist');
+  const changedTimeOff = walk(tree(), (node) => node.props?.['aria-labelledby'] === 'unavailability-dialog-title');
+  assert.ok(walk(changedTimeOff, (node) => node.type === 'select' && node.props.required));
+  walk(changedTimeOff, (node) => node.type === 'button' && node.props.children === 'Cancel').props.onClick();
+  assert.equal(values.unavailabilityDialogOpen, false);
+  walk(tree(), (node) => node.props?.['aria-label'] === 'Add block').props.onClick();
+  values.isSavingUnavailability = true;
+  walk(tree(), (node) => node.props?.['aria-labelledby'] === 'unavailability-dialog-title').props.onCancel({ preventDefault() {} });
+  assert.equal(values.unavailabilityDialogOpen, true);
+  values.isSavingUnavailability = false;
+  walk(tree(), (node) => node.props?.['aria-labelledby'] === 'unavailability-dialog-title').props.onCancel({ preventDefault() {} });
+  assert.equal(values.unavailabilityDialogOpen, false);
+});
+
+test('weekly save reports success or failure without discarding the roster', async () => {
+  const start = source.indexOf('  const saveTherapistForm = async () => {', portal.pos);
+  const end = source.indexOf('  const WEEKDAYS =', start);
+  assert.ok(start >= 0 && end > start);
+  for (const success of [true, false]) {
+    let request;
+    let saved;
+    let error = '';
+    const roster = [{ id: 1, name: 'Tanya', rating: 4.9, schedule: { mon: 1 } }, { id: 2, name: 'Alex', rating: 5, schedule: { tue: 1 } }];
+    const save = vm.runInNewContext(`${source.slice(start, end)}\nsaveTherapistForm`, {
+      therapistForm: roster, setIsSavingTherapists() {}, setTherapistSaveError: (value) => { error = value; }, setTherapistSaveMessage() {}, onTherapistsChange: (value) => { saved = value; },
+      fetch: async (url, options) => { request = { url, body: JSON.parse(options.body) }; return { ok: success, json: async () => success ? { therapists: roster } : { message: 'Save failed' } }; },
+      Number, Error,
+    });
+    assert.equal(await save(), success);
+    assert.equal(request.url, '/api/booking?view=therapists');
+    assert.equal(request.body.therapists.length, 2);
+    assert.equal(request.body.therapists[1].schedule.tue, 1);
+    assert.equal(error, success ? '' : 'Save failed');
+    assert.equal(saved, success ? roster : undefined);
+  }
+});
+
+test('time-off popup closes only after a successful save', async () => {
+  const start = source.indexOf('  const createUnavailabilityBlock = async (event) => {', portal.pos);
+  const end = source.indexOf('  const deleteUnavailabilityBlock =', start);
+  assert.ok(start >= 0 && end > start);
+  for (const success of [true, false]) {
+    let open = true;
+    let error = '';
+    let blocks = [];
+    let form = { scope: 'therapist', therapistName: 'Tanya', date: '2026-12-20', startTime: '12:00', endTime: '13:00', reason: 'Break' };
+    const submit = vm.runInNewContext(`${source.slice(start, end)}\ncreateUnavailabilityBlock`, {
+      unavailabilityForm: form, setIsSavingUnavailability() {}, setUnavailabilitySaveError: (value) => { error = value; },
+      setUnavailabilityBlocks: (update) => { blocks = update(blocks); }, setUnavailabilityForm: (update) => { form = update(form); }, setUnavailabilityDialogOpen: (value) => { open = value; },
+      fetch: async () => ({ ok: success, json: async () => success ? { block: { id: 'BLOCK-1' } } : { message: 'Save failed' } }), Error,
+    });
+    await submit({ preventDefault() {} });
+    assert.equal(open, !success);
+    assert.equal(error, success ? '' : 'Save failed');
+    assert.equal(blocks.length, success ? 1 : 0);
+    assert.equal(form.reason, success ? '' : 'Break');
+  }
+});
+
 test('calendar Add menu exposes package onboarding only to owners in both fullscreen layouts and languages', () => {
   for (const role of ['owner', 'branch_manager', 'branch_receptionist']) {
     for (const language of ['en', 'th']) {

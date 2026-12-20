@@ -13,14 +13,20 @@ import { createTsLoader } from './helpers/load-ts-module.js';
 test('company invitations prepare drafts with the employee signup link', () => {
   const joinUrl = 'https://example.com/?joinToken=signup-token';
   const draft = companyInvitationDraft({ organization: 'Example & Co', joinUrl });
-  for (const link of [draft.gmail, draft.outlook]) {
+  const bodies = [];
+  for (const link of [draft.gmail, draft.outlook, draft.mailto]) {
     const url = new URL(link);
     assert.equal(url.searchParams.get('su') || url.searchParams.get('subject'), "Join Example & Co's Platinum wellness program");
-    assert.match(url.searchParams.get('body'), /You're invited to join Example & Co's Platinum wellness program/);
-    assert.ok(url.searchParams.get('body').includes(joinUrl));
-    assert.doesNotMatch(url.searchParams.get('body'), /companyToken/);
+    const body = url.searchParams.get('body');
+    bodies.push(body);
+    assert.match(body, /You're invited to join Example & Co's Platinum wellness program with MY THAI THAI MASSAGE AND WELLNESS INC\./);
+    assert.match(body, /top-rated massage and wellness provider/);
+    assert.ok(body.includes(`Sign up for your Platinum membership:\n${joinUrl}\n`));
+    assert.match(body, /work email/);
+    assert.match(body, /shared prepaid hours/);
+    assert.doesNotMatch(body, /companyToken/);
   }
-  assert.ok(decodeURIComponent(draft.mailto).includes(joinUrl));
+  assert.ok(bodies.every((body) => body === bodies[0]));
 });
 
 test('company portal offers employee invitation drafts without exposing the private portal token', () => {

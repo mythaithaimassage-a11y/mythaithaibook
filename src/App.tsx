@@ -9,7 +9,7 @@ import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { 
   Calendar as CalendarIcon, Clock, User, MapPin, CreditCard, CheckCircle2, Globe, Settings, 
-  Plus, Edit, Trash2, Building, FileText, Phone, Mail, Search, Filter, 
+  Plus, Edit, Save, Trash2, Building, FileText, Phone, Mail, Search, Filter,
   TrendingUp, ChevronLeft, ChevronRight, AlertCircle, Sparkles, ShieldCheck, Check, X,
   DollarSign, Users, Award, Briefcase, RefreshCw, Layers, CheckSquare, Stethoscope, Database,
   Menu, Home, CalendarDays, CalendarClock, UserRound, BarChart3, Maximize2, Minimize2,
@@ -5289,6 +5289,15 @@ function AdminPortal({
   const [isLoadingUnavailability, setIsLoadingUnavailability] = useState(false);
   const [unavailabilityLoadError, setUnavailabilityLoadError] = useState('');
   const [unavailabilityForm, setUnavailabilityForm] = useState({ scope: 'business', branchName: '', therapistName: '', date: new Date().toISOString().slice(0, 10), startTime: '12:00', endTime: '13:00', reason: '' });
+  const [unavailabilityDialogOpen, setUnavailabilityDialogOpen] = useState(false);
+  const unavailabilityDialog = useRef(null);
+
+  useEffect(() => {
+    const element = unavailabilityDialog.current;
+    if (!unavailabilityDialogOpen || activeTab !== 'work-schedule' || !element) return;
+    element.showModal();
+    return () => { if (element.open) element.close(); };
+  }, [unavailabilityDialogOpen, activeTab]);
 
   useEffect(() => {
     const element = loyaltyOnboardingDialog.current;
@@ -6084,10 +6093,32 @@ function AdminPortal({
   const [isSavingTherapists, setIsSavingTherapists] = useState(false);
   const [therapistSaveError, setTherapistSaveError] = useState('');
   const [therapistSaveMessage, setTherapistSaveMessage] = useState('');
+  const [weeklyScheduleEditing, setWeeklyScheduleEditing] = useState(null);
+  const weeklyScheduleDialog = useRef(null);
 
   useEffect(() => {
     setTherapistForm(therapists.map((therapist) => ({ ...therapist, schedule: { ...therapist.schedule } })));
   }, [therapists]);
+
+  useEffect(() => {
+    const element = weeklyScheduleDialog.current;
+    if (!weeklyScheduleEditing || activeTab !== 'work-schedule' || !element) return;
+    element.showModal();
+    return () => { if (element.open) element.close(); };
+  }, [weeklyScheduleEditing, activeTab]);
+
+  const openWeeklySchedule = (therapist) => {
+    setTherapistSaveError('');
+    setTherapistSaveMessage('');
+    setWeeklyScheduleEditing({ id: therapist.id, schedule: therapist.schedule, workingHours: therapist.workingHours, repeat: therapist.repeat });
+  };
+
+  const cancelWeeklySchedule = () => {
+    if (isSavingTherapists || !weeklyScheduleEditing) return;
+    setTherapistForm((current) => current.map((therapist) => therapist.id === weeklyScheduleEditing.id ? { ...therapist, schedule: weeklyScheduleEditing.schedule, workingHours: weeklyScheduleEditing.workingHours, repeat: weeklyScheduleEditing.repeat } : therapist));
+    setTherapistSaveError('');
+    setWeeklyScheduleEditing(null);
+  };
 
   const updateTherapistField = (id, field, value) => {
     setTherapistForm((prev) => prev.map((therapist) => (therapist.id === id ? { ...therapist, [field]: value } : therapist)));
@@ -6153,8 +6184,10 @@ function AdminPortal({
       if (!response.ok) throw new Error(data.message || `Server returned status ${response.status}`);
       onTherapistsChange(data.therapists);
       setTherapistSaveMessage('Staff and weekly schedule saved. This syncs to the booking portal and therapist portal immediately.');
+      return true;
     } catch (error) {
       setTherapistSaveError(error.message || 'Unable to save therapists');
+      return false;
     } finally {
       setIsSavingTherapists(false);
     }
@@ -7381,6 +7414,7 @@ function AdminPortal({
       if (!response.ok) throw new Error(data.message || 'Unable to save this block.');
       setUnavailabilityBlocks((current) => [data.block, ...current]);
       setUnavailabilityForm((current) => ({ ...current, reason: '' }));
+      setUnavailabilityDialogOpen(false);
     } catch (error) {
       setUnavailabilitySaveError(error.message || 'Unable to save this block.');
     } finally {
@@ -8942,49 +8976,52 @@ function AdminPortal({
       {activeTab === 'work-schedule' && dashboardUser.role === 'owner' && (
         <div className="space-y-4">
           <div className="bg-white rounded-2xl p-6 border border-stone-200 shadow-sm space-y-4">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <h2 className="text-lg font-bold text-stone-900">{tr("Weekly staff schedule")}</h2>
-                <p className="mt-1 text-xs text-stone-500">{tr("One place for each staff member's weekly branch and hours. Use the date schedule above to change a single day, and Time off below for days off.")}</p>
-              </div>
-              <button type="button" onClick={saveTherapistForm} disabled={isSavingTherapists} className="rounded-xl bg-emerald-800 px-5 py-2.5 text-sm font-semibold text-white hover:bg-emerald-900 disabled:opacity-50">{isSavingTherapists ? tr("Saving…") : tr("Save weekly schedule")}</button>
-            </div>
-            {therapistSaveError && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{therapistSaveError}</p>}
+            <h2 className="text-lg font-bold text-stone-900">{tr("Weekly staff schedule")}</h2>
+            {therapistSaveError && !weeklyScheduleEditing && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{tr(therapistSaveError)}</p>}
             {therapistSaveMessage && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-900">{tr(therapistSaveMessage)}</p>}
-            <div className="space-y-4">
+            <div className="divide-y divide-stone-100">
+              {therapistForm.filter((th) => th.active !== false && th.name).map((th) => <div key={th.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                <div className="min-w-0"><h3 className="break-words text-sm font-semibold text-stone-900">{th.name}</h3><div className="mt-1 flex flex-wrap gap-1">{WEEKDAYS.some((day) => th.schedule?.[day.key]) ? WEEKDAYS.map((day) => <span key={day.key} role="img" aria-label={`${tr(day.label)} · ${th.schedule?.[day.key] ? tr("Working") : tr("Off")}`} title={`${tr(day.label)} · ${th.schedule?.[day.key] ? tr("Working") : tr("Off")}`} className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${th.schedule?.[day.key] ? 'bg-emerald-100 text-emerald-900' : 'bg-stone-100 text-stone-400'}`}>{tr(day.label)}</span>) : <span className="text-xs text-stone-500">{tr("Default schedule")}</span>}</div></div>
+                <button type="button" onClick={() => openWeeklySchedule(th)} aria-label={tr("Edit weekly schedule for {value0}", { value0: th.name })} title={tr("Edit weekly schedule")} className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-stone-300 text-stone-700 hover:bg-stone-50"><Edit aria-hidden="true" className="h-5 w-5" /></button>
+              </div>)}
+            </div>
+            {weeklyScheduleEditing && <dialog ref={weeklyScheduleDialog} aria-labelledby="weekly-schedule-title" onCancel={(event) => { event.preventDefault(); cancelWeeklySchedule(); }} className="m-auto max-h-[calc(100dvh_-_2rem)] w-[calc(100%_-_2rem)] max-w-3xl overflow-y-auto rounded-lg bg-white p-0 shadow-2xl backdrop:bg-slate-950/60">
+            <div className="space-y-4 p-5 sm:p-6">
+              <div className="flex items-center justify-between gap-3"><h3 id="weekly-schedule-title" className="text-lg font-bold text-stone-900">{tr("Weekly staff schedule")}</h3><button type="button" disabled={isSavingTherapists} onClick={cancelWeeklySchedule} aria-label={tr("Close")} title={tr("Close")} className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-stone-500 hover:bg-stone-100 disabled:opacity-50"><X className="h-5 w-5" /></button></div>
+              {therapistSaveError && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{tr(therapistSaveError)}</p>}
               {therapistForm.filter((th) => th.active !== false && th.name).map((th) => {
+                if (th.id !== weeklyScheduleEditing.id) return null;
                 const repeat = th.repeat || { mode: 'always', startDate: '', endDate: '' };
                 return (
-                  <div key={th.id} className="rounded-xl border border-stone-200 bg-stone-50/60 p-4 space-y-3">
+                  <div key={th.id} className="space-y-3">
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                       <h3 className="text-sm font-extrabold text-stone-900">{th.name}</h3>
-                      <div className="inline-flex overflow-hidden rounded-lg border border-emerald-700 text-xs font-bold" role="group" aria-label={tr("Repeat")}>
-                        <button type="button" aria-pressed={repeat.mode !== 'range'} onClick={() => updateTherapistRepeat(th.id, { mode: 'always' })} className={`px-3 py-1.5 ${repeat.mode !== 'range' ? 'bg-emerald-800 text-white' : 'bg-white text-emerald-900'}`}>{tr("Repeat every week")}</button>
-                        <button type="button" aria-pressed={repeat.mode === 'range'} onClick={() => updateTherapistRepeat(th.id, { mode: 'range' })} className={`px-3 py-1.5 ${repeat.mode === 'range' ? 'bg-emerald-800 text-white' : 'bg-white text-emerald-900'}`}>{tr("Only between dates")}</button>
+                      <div className="grid w-full grid-cols-2 overflow-hidden rounded-lg border border-emerald-700 text-xs font-bold sm:w-auto" role="group" aria-label={tr("Repeat")}>
+                        <button type="button" aria-pressed={repeat.mode !== 'range'} onClick={() => updateTherapistRepeat(th.id, { mode: 'always' })} className={`min-h-11 min-w-0 px-3 py-2 ${repeat.mode !== 'range' ? 'bg-emerald-800 text-white' : 'bg-white text-emerald-900'}`}>{tr("Repeat every week")}</button>
+                        <button type="button" aria-pressed={repeat.mode === 'range'} onClick={() => updateTherapistRepeat(th.id, { mode: 'range' })} className={`min-h-11 min-w-0 px-3 py-2 ${repeat.mode === 'range' ? 'bg-emerald-800 text-white' : 'bg-white text-emerald-900'}`}>{tr("Only between dates")}</button>
                       </div>
                       {repeat.mode === 'range' && (
-                        <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-stone-600">
-                          <label>{tr("Start date")} <input type="date" value={repeat.startDate || ''} onChange={(e) => updateTherapistRepeat(th.id, { startDate: e.target.value })} className="ml-1 rounded-lg border border-stone-300 p-1.5 text-[11px]" /></label>
-                          <label>{tr("End date")} <input type="date" value={repeat.endDate || ''} min={repeat.startDate || undefined} onChange={(e) => updateTherapistRepeat(th.id, { endDate: e.target.value })} className="ml-1 rounded-lg border border-stone-300 p-1.5 text-[11px]" /></label>
+                        <div className="grid w-full grid-cols-2 gap-2 text-xs font-semibold text-stone-600">
+                          <label className="min-w-0">{tr("Start date")}<input type="date" value={repeat.startDate || ''} onChange={(e) => updateTherapistRepeat(th.id, { startDate: e.target.value })} className="mt-1 min-h-11 w-full min-w-0 rounded-lg border border-stone-300 px-2 text-sm" /></label>
+                          <label className="min-w-0">{tr("End date")}<input type="date" value={repeat.endDate || ''} min={repeat.startDate || undefined} onChange={(e) => updateTherapistRepeat(th.id, { endDate: e.target.value })} className="mt-1 min-h-11 w-full min-w-0 rounded-lg border border-stone-300 px-2 text-sm" /></label>
                         </div>
                       )}
                     </div>
-                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 md:grid-cols-7">
+                    {!WEEKDAYS.some((day) => th.schedule?.[day.key]) && <p className="text-xs text-stone-500">{tr("No weekly pattern; assigned branches use default hours.")}</p>}
+                    <div className="space-y-2">
                       {WEEKDAYS.map((day) => {
                         const hours = th.workingHours?.[day.key] || {};
                         const working = Boolean(th.schedule?.[day.key]);
                         return (
-                          <div key={day.key} className={`rounded-lg border p-2 ${working ? 'border-emerald-300 bg-white' : 'border-stone-200 bg-stone-100'}`}>
-                            <span className="block text-[10px] font-bold uppercase text-stone-500">{tr(day.label)}</span>
-                            <select aria-label={`${th.name} ${day.label} ${tr("Branch")}`} value={th.schedule?.[day.key] ?? ''} onChange={(e) => updateTherapistScheduleDay(th.id, day.key, e.target.value)} className="mt-1 w-full rounded-lg border border-stone-300 bg-white p-1.5 text-[11px]">
+                          <div key={day.key} className={`grid grid-cols-2 items-center gap-2 rounded-lg border p-2 sm:grid-cols-[3rem_minmax(0,1fr)_8rem_8rem] ${working ? 'border-emerald-200 bg-white' : 'border-stone-200 bg-stone-50'}`}>
+                            <span className="text-xs font-bold uppercase text-stone-600">{tr(day.label)}</span>
+                            <select aria-label={`${th.name} ${day.label} ${tr("Branch")}`} value={th.schedule?.[day.key] ?? ''} onChange={(e) => updateTherapistScheduleDay(th.id, day.key, e.target.value)} className="min-h-11 w-full min-w-0 rounded-lg border border-stone-300 bg-white px-2 text-sm">
                               <option value="">{tr("Off")}</option>
                               {branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
                             </select>
                             {working && (
-                              <div className="mt-1 space-y-1">
-                                <input type="time" aria-label={tr('{value0} start time', { value0: `${th.name} ${day.label}` })} value={hours.startTime === undefined ? DEFAULT_THERAPIST_START : hours.startTime} onChange={(e) => updateTherapistWorkingHoursDay(th.id, day.key, 'startTime', e.target.value)} className="w-full rounded-lg border border-stone-300 p-1 text-[11px]" />
-                                <input type="time" aria-label={tr('{value0} end time', { value0: `${th.name} ${day.label}` })} value={hours.endTime === undefined ? DEFAULT_THERAPIST_END : hours.endTime} onChange={(e) => updateTherapistWorkingHoursDay(th.id, day.key, 'endTime', e.target.value)} className="w-full rounded-lg border border-stone-300 p-1 text-[11px]" />
-                              </div>
+                              <><input type="time" aria-label={tr('{value0} start time', { value0: `${th.name} ${day.label}` })} value={hours.startTime === undefined ? DEFAULT_THERAPIST_START : hours.startTime} onChange={(e) => updateTherapistWorkingHoursDay(th.id, day.key, 'startTime', e.target.value)} className="min-h-11 w-full min-w-0 rounded-lg border border-stone-300 px-2 text-sm" />
+                              <input type="time" aria-label={tr('{value0} end time', { value0: `${th.name} ${day.label}` })} value={hours.endTime === undefined ? DEFAULT_THERAPIST_END : hours.endTime} onChange={(e) => updateTherapistWorkingHoursDay(th.id, day.key, 'endTime', e.target.value)} className="min-h-11 w-full min-w-0 rounded-lg border border-stone-300 px-2 text-sm" /></>
                             )}
                           </div>
                         );
@@ -8993,50 +9030,45 @@ function AdminPortal({
                   </div>
                 );
               })}
+              <div className="flex flex-wrap justify-end gap-2 border-t border-stone-100 pt-4"><button type="button" disabled={isSavingTherapists} onClick={cancelWeeklySchedule} className="min-h-11 rounded-lg border border-stone-300 px-4 text-sm disabled:opacity-50">{tr("Cancel")}</button><button type="button" disabled={isSavingTherapists} onClick={async () => { if (await saveTherapistForm()) setWeeklyScheduleEditing(null); }} className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-emerald-800 px-4 text-sm font-semibold text-white hover:bg-emerald-900 disabled:opacity-50"><Save className="h-4 w-4" />{isSavingTherapists ? tr("Saving…") : tr("Save weekly schedule")}</button></div>
             </div>
+            </dialog>}
           </div>
-          <div className="bg-white rounded-2xl p-6 border border-stone-200 shadow-sm space-y-4">
-            <div>
-              <h2 className="text-lg font-bold text-stone-900">{tr("Time off & closures")}</h2>
-              <MobileHelp><p className="text-xs text-stone-500">{tr("Block off business-wide closures or a single therapist's breaks/time off. Blocks automatically stop new bookings and show up on the Booking Calendar and in the therapist portal.")}</p></MobileHelp>
-            </div>
-            <form onSubmit={createUnavailabilityBlock} className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <label className="text-xs font-semibold text-stone-600">{tr("Scope")}<select value={unavailabilityForm.scope} onChange={(e) => setUnavailabilityForm((current) => ({ ...current, scope: e.target.value, therapistName: e.target.value === 'business' ? '' : current.therapistName }))} className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm">
+          <div className="bg-white rounded-2xl border border-stone-200 shadow-sm overflow-hidden">
+            <div className="flex items-center justify-between gap-3 border-b border-stone-100 px-5 py-4"><h2 className="text-lg font-bold text-stone-900">{tr("Time off & closures")}</h2><div className="flex gap-2"><button type="button" onClick={loadUnavailability} disabled={isLoadingUnavailability} aria-label={tr("Refresh")} title={tr("Refresh")} className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-stone-300 text-stone-600 hover:bg-stone-50 disabled:opacity-50"><RefreshCw className={`h-4 w-4 ${isLoadingUnavailability ? 'animate-spin' : ''}`} /></button><button type="button" onClick={() => { setUnavailabilitySaveError(''); setUnavailabilityDialogOpen(true); }} aria-label={tr("Add block")} title={tr("Add block")} className="inline-flex h-11 w-11 items-center justify-center rounded-lg bg-emerald-800 text-white hover:bg-emerald-900"><Plus className="h-5 w-5" /></button></div></div>
+            {unavailabilityDialogOpen && <dialog ref={unavailabilityDialog} aria-labelledby="unavailability-dialog-title" onCancel={(event) => { event.preventDefault(); if (!isSavingUnavailability) setUnavailabilityDialogOpen(false); }} className="m-auto max-h-[calc(100dvh_-_2rem)] w-[calc(100%_-_2rem)] max-w-2xl overflow-y-auto rounded-lg bg-white p-0 shadow-2xl backdrop:bg-slate-950/60">
+            <div className="space-y-4 p-5 sm:p-6"><div className="flex items-center justify-between gap-3"><h3 id="unavailability-dialog-title" className="text-lg font-bold text-stone-900">{tr("Time off & closures")}</h3><button type="button" disabled={isSavingUnavailability} onClick={() => setUnavailabilityDialogOpen(false)} aria-label={tr("Close")} title={tr("Close")} className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-stone-500 hover:bg-stone-100 disabled:opacity-50"><X className="h-5 w-5" /></button></div>
+            <form onSubmit={createUnavailabilityBlock} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <label className="text-xs font-semibold text-stone-600">{tr("Scope")}<select value={unavailabilityForm.scope} onChange={(e) => setUnavailabilityForm((current) => ({ ...current, scope: e.target.value, therapistName: e.target.value === 'business' ? '' : current.therapistName }))} className="mt-1 min-h-11 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm">
                   <option value="business">{tr("Business-wide closure")}</option>
                   <option value="therapist">{tr("Single therapist")}</option>
                 </select>
               </label>
-              <label className="text-xs font-semibold text-stone-600">{tr("Branch (optional)")}<select value={unavailabilityForm.branchName} onChange={(e) => setUnavailabilityForm((current) => ({ ...current, branchName: e.target.value }))} className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm">
+              <label className="text-xs font-semibold text-stone-600">{tr("Branch (optional)")}<select value={unavailabilityForm.branchName} onChange={(e) => setUnavailabilityForm((current) => ({ ...current, branchName: e.target.value }))} className="mt-1 min-h-11 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm">
                   <option value="">{tr("All branches")}</option>
                   {branches.map((branch) => <option key={branch.id} value={branch.address || branch.name}>{branch.name}</option>)}
                 </select>
               </label>
               {unavailabilityForm.scope === 'therapist' && (
-                <label className="text-xs font-semibold text-stone-600">{tr("Therapist")}<select required value={unavailabilityForm.therapistName} onChange={(e) => setUnavailabilityForm((current) => ({ ...current, therapistName: e.target.value }))} className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm">
+                <label className="text-xs font-semibold text-stone-600">{tr("Therapist")}<select required value={unavailabilityForm.therapistName} onChange={(e) => setUnavailabilityForm((current) => ({ ...current, therapistName: e.target.value }))} className="mt-1 min-h-11 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm">
                     <option value="">{tr("Select therapist")}</option>
                     {therapists.map((therapist) => <option key={therapist.id} value={therapist.name}>{therapist.name}</option>)}
                   </select>
                 </label>
               )}
-              <label className="text-xs font-semibold text-stone-600">{tr("Date")}<input type="date" required value={unavailabilityForm.date} onChange={(e) => setUnavailabilityForm((current) => ({ ...current, date: e.target.value }))} className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm" />
+              <label className="min-w-0 text-xs font-semibold text-stone-600">{tr("Date")}<input type="date" required value={unavailabilityForm.date} onChange={(e) => setUnavailabilityForm((current) => ({ ...current, date: e.target.value }))} className="mt-1 min-h-11 w-full min-w-0 rounded-lg border border-stone-300 px-3 py-2 text-sm" />
               </label>
-              <label className="text-xs font-semibold text-stone-600">{tr("Start time")}<input type="time" required value={unavailabilityForm.startTime} onChange={(e) => setUnavailabilityForm((current) => ({ ...current, startTime: e.target.value }))} className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm" />
+              <label className="min-w-0 text-xs font-semibold text-stone-600">{tr("Start time")}<input type="time" required value={unavailabilityForm.startTime} onChange={(e) => setUnavailabilityForm((current) => ({ ...current, startTime: e.target.value }))} className="mt-1 min-h-11 w-full min-w-0 rounded-lg border border-stone-300 px-3 py-2 text-sm" />
               </label>
-              <label className="text-xs font-semibold text-stone-600">{tr("End time")}<input type="time" required value={unavailabilityForm.endTime} onChange={(e) => setUnavailabilityForm((current) => ({ ...current, endTime: e.target.value }))} className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm" />
+              <label className="min-w-0 text-xs font-semibold text-stone-600">{tr("End time")}<input type="time" required value={unavailabilityForm.endTime} onChange={(e) => setUnavailabilityForm((current) => ({ ...current, endTime: e.target.value }))} className="mt-1 min-h-11 w-full min-w-0 rounded-lg border border-stone-300 px-3 py-2 text-sm" />
               </label>
-              <label className="text-xs font-semibold text-stone-600 sm:col-span-2">{tr("Reason (optional)")}<input type="text" value={unavailabilityForm.reason} onChange={(e) => setUnavailabilityForm((current) => ({ ...current, reason: e.target.value }))} placeholder={tr("Holiday closure, staff training, break…")} className="mt-1 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm" />
+              <label className="text-xs font-semibold text-stone-600 sm:col-span-2">{tr("Reason (optional)")}<input type="text" value={unavailabilityForm.reason} onChange={(e) => setUnavailabilityForm((current) => ({ ...current, reason: e.target.value }))} placeholder={tr("Holiday closure, staff training, break…")} className="mt-1 min-h-11 w-full rounded-lg border border-stone-300 px-3 py-2 text-sm" />
               </label>
-              <div className="flex items-end">
-                <button type="submit" disabled={isSavingUnavailability} className="w-full rounded-lg bg-emerald-800 px-4 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-emerald-900 disabled:opacity-50">{isSavingUnavailability ? tr("Saving…") : tr("Add block")}</button>
-              </div>
+              {unavailabilitySaveError && <p role="alert" className="text-sm font-medium text-red-600 sm:col-span-2">{tr(unavailabilitySaveError)}</p>}
+              <div className="flex flex-wrap justify-end gap-2 sm:col-span-2"><button type="button" disabled={isSavingUnavailability} onClick={() => setUnavailabilityDialogOpen(false)} className="min-h-11 rounded-lg border border-stone-300 px-4 text-sm disabled:opacity-50">{tr("Cancel")}</button><button type="submit" disabled={isSavingUnavailability} className="min-h-11 rounded-lg bg-emerald-800 px-4 text-sm font-bold text-white hover:bg-emerald-900 disabled:opacity-50">{isSavingUnavailability ? tr("Saving…") : tr("Add block")}</button></div>
             </form>
-            {unavailabilitySaveError && <p className="text-sm font-medium text-red-600">{tr(unavailabilitySaveError)}</p>}
-          </div>
-          <div className="bg-white rounded-2xl border border-stone-200 shadow-sm overflow-hidden">
-            <div className="px-6 py-4 border-b border-stone-100 flex items-center justify-between">
-              <h3 className="text-sm font-bold text-stone-900">{tr("Scheduled blocks")}</h3>
-              <button onClick={loadUnavailability} disabled={isLoadingUnavailability} className="text-xs font-semibold text-emerald-800 hover:underline disabled:opacity-50">{tr("Refresh")}</button>
-            </div>
+            </div></dialog>}
+            {unavailabilitySaveError && !unavailabilityDialogOpen && <p role="alert" className="px-6 py-3 text-sm text-red-600">{tr(unavailabilitySaveError)}</p>}
             {unavailabilityLoadError && <p className="px-6 py-3 text-sm text-red-600">{tr(unavailabilityLoadError)}</p>}
             {unavailabilityBlocks.length ? (
               <div className="divide-y divide-stone-100">
@@ -9047,7 +9079,7 @@ function AdminPortal({
                       <p className="mt-1 text-sm font-semibold text-stone-800">{block.date} · {block.startTime}–{block.endTime} {block.branchName ? tr("· {value0}", { value0: block.branchName }) : ''}</p>
                       {block.reason && <p className="text-xs text-stone-500">{block.reason}</p>}
                     </div>
-                    <button onClick={() => deleteUnavailabilityBlock(block.id)} className="inline-flex items-center gap-1.5 rounded-lg border border-red-200 px-3 py-1.5 text-xs font-semibold text-red-700 transition hover:bg-red-50"><Trash2 className="h-3.5 w-3.5" />{tr("Remove")}</button>
+                    <button type="button" onClick={() => deleteUnavailabilityBlock(block.id)} aria-label={tr("Remove block for {value0}", { value0: block.scope === 'business' ? block.date : `${block.therapistName} · ${block.date}` })} title={tr("Remove")} className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-red-200 text-red-700 transition hover:bg-red-50"><Trash2 aria-hidden="true" className="h-4 w-4" /></button>
                   </div>
                 ))}
               </div>
