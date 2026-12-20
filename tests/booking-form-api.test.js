@@ -176,6 +176,9 @@ test('booking choices persist, skipped history writes nothing, and standalone hi
   const records = [];
   const activities = [];
   const customerSearches = [];
+  let customerSearchRows = [{ name: 'Existing Client', email: 'client@example.com', phone: '+1 (437) 898-7424' }];
+  let customerMembershipRows = [];
+  let failCustomerMembershipLookup = false;
   const histories = [];
   const dashboardChallenges = createDashboardChallengeStore();
   const dashboardUsers = [];
@@ -234,7 +237,12 @@ test('booking choices persist, skipped history writes nothing, and standalone hi
     }
     if (query.startsWith('WITH customers AS')) {
       customerSearches.push({ query, params });
-      return [[{ name: 'Existing Client', email: 'client@example.com', phone: '+1 (437) 898-7424' }]];
+      return [customerSearchRows];
+    }
+    if (query.startsWith('SELECT LOWER(TRIM(email)) AS email, LOWER(TRIM(membership_type)) AS membership_type')) {
+      if (failCustomerMembershipLookup) throw new Error('Synthetic membership lookup failure');
+      assert.match(query, /PARTITION BY LOWER\(TRIM\(email\)\) ORDER BY row_index/);
+      return [customerMembershipRows.filter((row) => params.emails.includes(row.email))];
     }
     if (query.includes('dashboard_users')) {
       if (query.startsWith('SELECT email, role, branch_ids, status')) return [dashboardUsers.filter((user) => user.status === 'active')];
@@ -708,6 +716,26 @@ test('booking choices persist, skipped history writes nothing, and standalone hi
   assert.doesNotMatch(customerSearches.at(-1).query, /wix_contacts/);
   assert.equal((await request('customer-search', null, { method: 'GET', origin: '', query: { search: 'Client' } })).code, 200,
     'Same-origin browser GET requests do not normally include an Origin header');
+  customerSearchRows = [
+    { name: 'Gold Client', email: ' GOLD@example.com ', phone: '' },
+    { name: 'Platinum Client', email: 'platinum@example.com', phone: '' },
+    { name: 'Regular Client', email: 'regular@example.com', phone: '' },
+    { name: 'Phone Client', email: '', phone: '4375551234' },
+  ];
+  customerMembershipRows = [
+    { email: 'gold@example.com', membership_type: 'gold' },
+    { email: 'platinum@example.com', membership_type: 'platinum' },
+    { email: 'unrelated@example.com', membership_type: 'gold' },
+  ];
+  const searchWithPlans = await request('customer-search', null, { method: 'GET', query: { search: 'Client', includeMembership: 'true' } });
+  assert.equal(searchWithPlans.code, 200);
+  assert.deepEqual(searchWithPlans.data.customers.map((customer) => customer.membershipPlan), ['gold', 'platinum', 'none', 'no-email']);
+  failCustomerMembershipLookup = true;
+  const unavailablePlans = await request('customer-search', null, { method: 'GET', query: { search: 'Client', includeMembership: 'true' } });
+  assert.equal(unavailablePlans.code, 200);
+  assert.deepEqual(unavailablePlans.data.customers.map((customer) => customer.membershipPlan), ['unavailable', 'unavailable', 'unavailable', 'no-email']);
+  failCustomerMembershipLookup = false;
+  customerSearchRows = [{ name: 'Existing Client', email: 'client@example.com', phone: '+1 (437) 898-7424' }];
   assert.equal((await request('manual-booking', manual, { origin: 'https://untrusted.example' })).code, 403);
   const eventCount = events.length;
   const historyCount = histories.length;

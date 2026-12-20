@@ -252,17 +252,18 @@ test('Thai quick-booking confirmation translates messages without changing reque
   });
 
   test('quick booking customer suggestions and search failures render in Thai without translating personal details', () => {
-    const customer = { name: 'Alice Smith', email: 'alice@example.com', phone: '437-898-7424' };
-    const ui = harness('QuickBooking', 'th-TH', { 0: 'Alice', 11: [customer], 12: true });
+    const customer = { name: 'Alice Smith', email: 'alice@example.com', phone: '437-898-7424', membershipPlan: 'gold' };
+    const ui = harness('QuickBooking', 'th-TH', { 0: 'Alice', 12: [customer], 13: true });
     const output = html(ui.render(quickProps));
     assert.match(output, /ค้นหาลูกค้าเดิมด้วยชื่อ อีเมล หรือหมายเลขโทรศัพท์/);
     assert.match(output, /ลูกค้าที่มีอยู่/);
     assert.match(output, /Alice Smith/);
     assert.match(output, /alice@example.com/);
     assert.match(output, /437-898-7424/);
-    ui.states.set(11, []);
+    assert.match(output, /มีแผนสมาชิกโกลด์ในระบบ/);
+    ui.states.set(12, []);
     assert.match(html(ui.render(quickProps)), /ไม่พบลูกค้าที่ตรงกัน/);
-    ui.states.set(14, 'Unable to search customers. You can still enter a new client manually.');
+    ui.states.set(15, 'Unable to search customers. You can still enter a new client manually.');
     assert.match(html(ui.render(quickProps)), /ไม่สามารถค้นหาลูกค้าได้/);
   });
   const element = ui.render({ ...quickProps, async onSaved(value) { saved = value; } });

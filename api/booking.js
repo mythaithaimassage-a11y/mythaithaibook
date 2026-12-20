@@ -5973,11 +5973,42 @@ export default async function handler(req, res) {
       if (req.method !== 'GET') return res.status(405).json({ message: 'Method Not Allowed' });
       const bigquery = getBigQueryClient();
       const branchNames = await getDashboardBranchNames(sheets, dashboardSession);
-      return res.status(200).json(await searchBookingCustomers(bigquery, {
+      const result = await searchBookingCustomers(bigquery, {
         projectId: BIGQUERY_PROJECT_ID, datasetId: BIGQUERY_DATASET_ID, tableId: BIGQUERY_BOOKINGS_TABLE,
         wixContactsTableId: process.env.BIGQUERY_WIX_CONTACTS_TABLE || 'wix_contacts',
         branchNames, search: req.query?.search,
-      }));
+      });
+      if (req.query?.includeMembership === 'true') {
+        const emails = [...new Set(result.customers.map((customer) => normalizeLoyaltyEmail(customer.email)).filter(Boolean))];
+        let plans = new Map();
+        let lookupFailed = false;
+        if (emails.length) {
+          try {
+            await ensureLoyaltyTables(bigquery);
+            const [members] = await bigquery.query({
+              query: `SELECT LOWER(TRIM(email)) AS email, LOWER(TRIM(membership_type)) AS membership_type
+                FROM ${loyaltyTableRef('LoyaltyMembers')}
+                WHERE LOWER(TRIM(email)) IN UNNEST(@emails)
+                QUALIFY ROW_NUMBER() OVER (PARTITION BY LOWER(TRIM(email)) ORDER BY row_index) = 1`,
+              params: { emails },
+            });
+            plans = new Map(members.map((member) => [member.email, member.membership_type]));
+          } catch (error) {
+            console.error('Customer membership lookup failed:', error.message || error);
+            lookupFailed = true;
+          }
+        }
+        result.customers = result.customers.map((customer) => {
+          const email = normalizeLoyaltyEmail(customer.email);
+          const plan = plans.get(email);
+          return {
+            ...customer,
+            membershipPlan: !email ? 'no-email' : lookupFailed ? 'unavailable' :
+              ['gold', 'platinum'].includes(plan) ? plan : 'none',
+          };
+        });
+      }
+      return res.status(200).json(result);
     }
     if (view === 'customer-statement' || view === 'customer-statement-email') {
       const sending = view === 'customer-statement-email';

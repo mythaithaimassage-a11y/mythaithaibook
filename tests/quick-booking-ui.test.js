@@ -160,6 +160,46 @@ test('client name searches by name, email or formatted phone and selection autof
   assert.equal(payload.branchId, props.branchId);
 });
 
+test('customer suggestions and selected customer show their recorded plan without claiming eligibility', async () => {
+  const customers = [
+    { name: 'Gold Client', email: 'gold@example.com', phone: '', membershipPlan: 'gold' },
+    { name: 'Platinum Client', email: 'platinum@example.com', phone: '', membershipPlan: 'platinum' },
+    { name: 'Other Client', email: 'other@example.com', phone: '', membershipPlan: 'none' },
+    { name: 'Phone Client', email: '', phone: '4375551234', membershipPlan: 'no-email' },
+  ];
+  const requests = [];
+  const ui = customerHarness(async (url) => {
+    requests.push(url);
+    return { ok: true, json: async () => url.includes('customer-statement') ? { statement: { visits: [] } } : { customers } };
+  });
+  let html = renderToStaticMarkup(await ui.search('Client'));
+  assert.equal(new URL(requests[0], 'https://test.example').searchParams.get('includeMembership'), 'true');
+  assert.match(html, /Gold plan on file/);
+  assert.match(html, /Platinum plan on file/);
+  assert.match(html, /No Gold or Platinum plan found/);
+  assert.match(html, /Membership cannot be checked without an email/);
+  ui.find((node) => node.props?.role === 'option' && node.props.id === 'quick-booking-customer-1').props.onClick();
+  html = renderToStaticMarkup(ui.render());
+  assert.match(html, /Platinum plan on file/);
+  assert.match(html, /Check eligibility before applying plan benefits/);
+  ui.input().props.onChange({ target: { value: 'Someone else' } });
+  assert.doesNotMatch(renderToStaticMarkup(ui.render()), /Platinum plan on file/);
+});
+
+test('unavailable membership lookup is shown without preventing customer selection', async () => {
+  const ui = customerHarness(async (url) => ({
+    ok: true,
+    json: async () => url.includes('customer-statement') ? { statement: { visits: [] } } : {
+      customers: [{ name: 'Client', email: 'client@example.com', phone: '', membershipPlan: 'unavailable' }],
+    },
+  }));
+  assert.match(renderToStaticMarkup(await ui.search('Client')), /Membership lookup unavailable/);
+  ui.find((node) => node.props?.role === 'option').props.onClick();
+  const html = renderToStaticMarkup(ui.render());
+  assert.match(html, /role="alert"[^>]*><p[^>]*>Membership lookup unavailable/);
+  assert.doesNotMatch(html, /No Gold or Platinum plan found/);
+});
+
 test('customer suggestions support keyboard selection, phone-only contacts and Escape without closing the appointment', async () => {
   const customers = [{ name: 'Phone Client', email: '', phone: '437-898-7424' }];
   const ui = customerHarness(async () => ({ ok: true, json: async () => ({ customers }) }));

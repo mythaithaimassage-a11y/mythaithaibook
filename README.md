@@ -87,6 +87,9 @@ Quick appointments have separate **Email** and **Phone** fields. At least one
 is required; both may be provided, and each populated field must be valid.
 Selecting an existing customer fills both fields, which remain editable.
 Phone-only bookings skip the customer confirmation email but still notify staff.
+Customer suggestions show Gold or Platinum plans matched by email; select the
+customer to keep the indicator visible. A plan on file does not establish
+current benefit eligibility. Phone-only contacts cannot be checked this way.
 
 The Alerts reminder list marks email as missing only when the stored address
 is absent or invalid. Valid-email bookings enable reminder controls unless

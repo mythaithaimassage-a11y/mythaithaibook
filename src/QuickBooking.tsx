@@ -9,7 +9,8 @@ import CustomerVisits, { type Visit } from './CustomerVisits';
 type Branch = { id: number; name: string; active?: boolean; businessHours?: WeeklyBusinessHours };
 type Service = { id: number; name: string; active?: boolean; isRmt?: boolean; duration?: number; price?: number };
 type Therapist = { id: number; name: string; active?: boolean; rmtCertified?: boolean };
-type Customer = { name: string; email: string; phone: string };
+type MembershipPlan = 'gold' | 'platinum' | 'none' | 'no-email' | 'unavailable';
+type Customer = { name: string; email: string; phone: string; membershipPlan?: MembershipPlan };
 type Props = {
   branches: Branch[];
   services: Service[];
@@ -90,14 +91,18 @@ export default function QuickBooking(props: Props) {
     const timer = setTimeout(async () => {
       setSearching(true);
       try {
-        const response = await fetch(`/api/booking?${new URLSearchParams({ view: 'customer-search', search: name.trim() })}`, { signal: controller.signal });
+        const response = await fetch(`/api/booking?${new URLSearchParams({ view: 'customer-search', search: name.trim(), includeMembership: 'true' })}`, { signal: controller.signal });
         const data = await response.json();
         if (!response.ok) throw new Error(data.message || 'Unable to search customers. You can still enter a new client manually.');
         if (!Array.isArray(data.customers) || !data.customers.every((customer: Customer) => customer &&
             typeof customer.name === 'string' && typeof customer.email === 'string' && typeof customer.phone === 'string')) {
           throw new Error('Unable to search customers. You can still enter a new client manually.');
         }
-        if (!controller.signal.aborted) setCustomers(data.customers);
+        if (!controller.signal.aborted) setCustomers(data.customers.map((customer: Customer) => ({
+          ...customer,
+          membershipPlan: customer.membershipPlan && ['gold', 'platinum', 'none', 'no-email', 'unavailable'].includes(customer.membershipPlan)
+            ? customer.membershipPlan : customer.email.trim() ? 'unavailable' : 'no-email',
+        })));
       } catch (failure) {
         if (!controller.signal.aborted) setSearchError(failure instanceof Error ? failure.message : 'Unable to search customers. You can still enter a new client manually.');
       } finally {
@@ -141,11 +146,19 @@ export default function QuickBooking(props: Props) {
     setName(customer.name);
     setEmail(customer.email);
     setPhone(customer.phone);
-    setSelectedCustomer(customer);
+    setSelectedCustomer({ ...customer, membershipPlan: customer.membershipPlan || (customer.email ? 'unavailable' : 'no-email') });
     setSearchOpen(false);
     setCustomers([]);
     setActiveCustomer(-1);
   };
+
+  const membershipLabel = (plan: MembershipPlan) => tr({
+    gold: 'Gold plan on file',
+    platinum: 'Platinum plan on file',
+    none: 'No Gold or Platinum plan found.',
+    'no-email': 'Membership cannot be checked without an email.',
+    unavailable: 'Membership lookup unavailable.',
+  }[plan]);
 
   const bookAgain = (visit: Visit) => {
     const match = activeServices.find((item) => baseServiceName(item.name) === baseServiceName(visit.serviceName));
@@ -256,11 +269,16 @@ export default function QuickBooking(props: Props) {
                 className={`block w-full rounded-md px-3 py-2 text-left text-sm hover:bg-blue-50 ${activeCustomer === index ? 'bg-blue-50' : ''}`}>
                 <span className="block font-semibold text-stone-900">{customer.name || customer.email || customer.phone}</span>
                 <span className="block text-xs text-stone-500">{[customer.email, customer.phone].filter(Boolean).join(' / ')}</span>
+                <span className="mt-1 block text-xs font-semibold text-indigo-800">{membershipLabel(customer.membershipPlan || (customer.email ? 'unavailable' : 'no-email'))}</span>
                 {activeCustomer === index && previews[previewKey(customer)] && <span className="mt-1 block text-[11px] text-emerald-800">{previews[previewKey(customer)]?.count} {tr('visit(s)')} · {tr('Last visit')}: {previews[previewKey(customer)]?.date} · {previews[previewKey(customer)]?.therapistName || tr('Therapist not assigned')}</span>}
               </button>)}
             </div>
           </div>}
         </div>
+        {selectedCustomer?.membershipPlan && <div role={selectedCustomer.membershipPlan === 'unavailable' ? 'alert' : 'status'} className="rounded-lg border border-indigo-200 bg-indigo-50 p-3 text-xs text-indigo-950">
+          <p className="font-bold">{membershipLabel(selectedCustomer.membershipPlan)}</p>
+          {['gold', 'platinum'].includes(selectedCustomer.membershipPlan) && <p className="mt-1">{tr('Check eligibility before applying plan benefits.')}</p>}
+        </div>}
         {lastVisit && <details open={historyOpen} onToggle={(event) => setHistoryOpen(event.currentTarget.open)} className="group overflow-hidden rounded-xl border border-emerald-200 bg-emerald-50 text-xs text-emerald-950 shadow-sm">
           <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 px-3.5 py-3">
             <span className="rounded-full bg-emerald-700 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-white">{tr('Returning client')}</span>
