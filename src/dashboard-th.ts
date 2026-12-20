@@ -454,6 +454,7 @@ export const dashboardThai: Record<string, string> = {
   'Add primary contact': 'เพิ่มผู้ติดต่อหลัก',
   'This removes the company portal and all Platinum or Legacy Silver members. Removal notices are emailed to members. Past receipts are unaffected.': 'การดำเนินการนี้จะลบพอร์ทัลบริษัทและสมาชิก Platinum หรือ Silver เดิมทั้งหมด โดยส่งอีเมลแจ้งสมาชิก และไม่กระทบใบเสร็จที่ผ่านมา',
   'Manage {value0}': 'จัดการ {value0}',
+  'Manage company': 'จัดการบริษัท',
   'Close member details': 'ปิดรายละเอียดสมาชิก',
   'Shared hours': 'ชั่วโมงส่วนกลาง',
   'More details': 'รายละเอียดเพิ่มเติม',

@@ -71,10 +71,13 @@ test('owner navigation retains each section once and identifies the current page
   const html = render('schedule', 'en', { mobileNavOpen: true });
   const shortcuts = html.match(/<nav aria-label="(?:Owner|Staff) dashboard shortcuts"[\s\S]*?<\/nav>/)?.[0];
   assert.ok(shortcuts);
+  assert.match(shortcuts, /Home/);
   assert.match(shortcuts, /Booking Calendar/);
-  assert.match(shortcuts, /Sales &amp; reports/);
+  assert.doesNotMatch(shortcuts, /Sales &amp; reports/);
   assert.match(shortcuts, /Loyalty program/);
   assert.match(shortcuts, /Schedule &amp; time off/);
+  const shortcutLabels = ['Home', 'Booking Calendar', 'Schedule &amp; time off', 'Loyalty program'];
+  assert.ok(shortcutLabels.every((label, index) => shortcuts.indexOf(label) >= 0 && (index === 0 || shortcuts.indexOf(shortcutLabels[index - 1]) < shortcuts.indexOf(label))));
   assert.match(shortcuts, /aria-expanded="true" aria-controls="mobile-dashboard-menu"/);
   const menu = html.match(/<nav id="mobile-dashboard-menu"[\s\S]*?<\/nav>/)?.[0];
   assert.ok(menu);
@@ -84,6 +87,7 @@ test('owner navigation retains each section once and identifies the current page
   assert.doesNotMatch(menu, /Events &amp; bookings/);
   assert.doesNotMatch(html, /Events &amp; bookings/);
   assert.match(menu, /Alerts/);
+  assert.match(menu, /Sales &amp; reports/);
   assert.match(menu, /Dashboard access/);
   assert.match(menu, /Therapist approvals/);
   assert.doesNotMatch(render('schedule', 'en'), /<nav id="mobile-dashboard-menu"/);
@@ -102,6 +106,12 @@ test('owner sidebar groups less-used pages and retains approval badges', () => {
   assert.match(groups[0][2], />1<\/span>/);
   assert.match(groups[1][2], /Grow/);
   assert.match(sidebar, /Booking Calendar/);
+  const workspace = sidebar.split('<details')[0];
+  const labels = ['Home', 'Booking Calendar', 'Schedule &amp; time off', 'Loyalty program'];
+  assert.ok(labels.every((label, index) => workspace.indexOf(label) >= 0 && (index === 0 || workspace.indexOf(labels[index - 1]) < workspace.indexOf(label))));
+  assert.doesNotMatch(workspace, /Sales &amp; reports/);
+  assert.match(workspace, /lucide-calendar-clock/);
+  assert.match(sidebar, /Sales &amp; reports/);
   assert.doesNotMatch(sidebar, /Quick actions/);
   const expanded = render('services', 'en', { sidebarOpenSections: { Manage: true } }).match(/<nav aria-label="Owner dashboard navigation"[\s\S]*?<\/nav>/)[0];
   assert.match(expanded, /<details open=""[\s\S]*?Service catalogue/);
@@ -1093,6 +1103,8 @@ test('loyalty views separate Gold, company management, and visit confirmation', 
   assert.match(companies, /aria-label="Open portal for Example Company"/);
   assert.match(companies, /aria-label="Open portal for Empty Company"/);
   assert.match(companies, /aria-label="Manage Empty Company"/);
+  assert.match(companies, /aria-label="Manage Example Company" aria-haspopup="dialog" title="Manage company"/);
+  assert.doesNotMatch(companies, />Employees<\/button>|>Manage<\/button>/);
   assert.match(companies, /7\.50 hrs shared/);
   assert.doesNotMatch(companies, /15\.00 hrs shared/);
   assert.match(companies, /No primary contact/);
@@ -1215,8 +1227,9 @@ test('plan filters and member management lead to existing confirmation dialogs',
   walk(activeCompanyDialog, (node) => node.type === 'button' && Array.isArray(node.props.children) && node.props.children.includes('Manage contact')).props.onClick();
   assert.equal(values.managedLoyaltyMember, platinum);
   walk(tree(), (node) => node.props?.['aria-label'] === 'Close member details').props.onClick();
-  const exampleRow = walk(tree(), (node) => node.type === 'tr' && walk(node, (child) => child.props?.['aria-label'] === 'Manage Example Company'));
-  walk(exampleRow, (node) => node.type === 'button' && node.props.children === 'Employees').props.onClick();
+  walk(tree(), (node) => node.props?.['aria-label'] === 'Manage Example Company').props.onClick();
+  const employeesDialog = walk(tree(), (node) => node.props?.['aria-labelledby'] === 'manage-company-title');
+  walk(employeesDialog, (node) => node.type === 'button' && Array.isArray(node.props.children) && node.props.children.includes('Employees')).props.onClick();
   assert.equal(values.loyaltyView, 'members');
   assert.equal(values.loyaltyMemberTypeFilter, 'platinum');
   assert.equal(values.loyaltyCompanyFilter, 'Example Company');

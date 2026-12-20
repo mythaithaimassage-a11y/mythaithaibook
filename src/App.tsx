@@ -12,7 +12,7 @@ import {
   Plus, Edit, Trash2, Building, FileText, Phone, Mail, Search, Filter, 
   TrendingUp, ChevronLeft, ChevronRight, AlertCircle, Sparkles, ShieldCheck, Check, X,
   DollarSign, Users, Award, Briefcase, RefreshCw, Layers, CheckSquare, Stethoscope, Database,
-  Menu, Home, CalendarDays, UserRound, BarChart3, Maximize2, Minimize2,
+  Menu, Home, CalendarDays, CalendarClock, UserRound, BarChart3, Maximize2, Minimize2,
   Megaphone, ReceiptText, Download, Eye, MousePointerClick, Upload, Crown, Star, CalendarX, CalendarOff, Ban, Copy, UserCheck, Bell, RotateCcw, ExternalLink, UserPlus, Building2, ScanLine
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
@@ -7520,14 +7520,14 @@ function AdminPortal({
   }, [dashboardBookings]);
 
   const adminNavigation = [
-    { id: 'schedule', label: 'Home', icon: Home, section: dashboardUser.role === 'owner' ? 'Manage' : 'Workspace' },
+    { id: 'schedule', label: 'Home', icon: Home, section: 'Workspace' },
     { id: 'calendar', label: 'Booking Calendar', icon: CalendarDays, section: 'Workspace' },
     { id: 'alerts', label: 'Alerts', icon: Bell, section: dashboardUser.role === 'owner' ? 'Manage' : 'Workspace', badge: upcomingAlertsCount },
-    { id: 'reports', label: 'Sales & reports', icon: BarChart3, section: 'Workspace' },
+    { id: 'reports', label: 'Sales & reports', icon: BarChart3, section: dashboardUser.role === 'owner' ? 'Manage' : 'Workspace' },
     { id: 'services', label: 'Service catalogue', icon: Layers, section: 'Manage' },
     { id: 'staff', label: 'Staff', icon: Users, section: 'Manage' },
     { id: 'branches', label: 'Branches', icon: MapPin, section: 'Manage' },
-    { id: 'work-schedule', label: 'Schedule & time off', icon: CalendarDays, section: dashboardUser.role === 'owner' ? 'Workspace' : 'Manage' },
+    { id: 'work-schedule', label: 'Schedule & time off', icon: CalendarClock, section: dashboardUser.role === 'owner' ? 'Workspace' : 'Manage' },
     { id: 'patient-history', label: 'Patients', icon: UserRound, section: 'Manage' },
     { id: 'wix-contacts', label: 'Wix contacts import', icon: Upload, section: 'Manage' },
     { id: 'wix-bookings', label: 'Wix bookings import', icon: Database, section: 'Manage' },
@@ -7604,7 +7604,7 @@ function AdminPortal({
   );
   const mobileDashboardShortcuts = (
     <nav aria-label={tr(dashboardUser.role === 'owner' ? "Owner dashboard shortcuts" : "Staff dashboard shortcuts")} className="dashboard-shortcuts fixed inset-x-0 bottom-0 z-30 grid auto-cols-fr grid-flow-col gap-1 border-t border-slate-200 bg-white px-3 pt-2 shadow-lg lg:hidden">
-      {visibleAdminNavigation.filter((item) => (dashboardUser.role === 'owner' ? ['calendar', 'reports', 'work-schedule', 'loyalty'] : ['schedule', 'calendar', 'alerts', 'reports']).includes(item.id)).map((item) => {
+      {visibleAdminNavigation.filter((item) => (dashboardUser.role === 'owner' ? ['schedule', 'calendar', 'work-schedule', 'loyalty'] : ['schedule', 'calendar', 'alerts', 'reports']).includes(item.id)).map((item) => {
         const Icon = item.icon;
         return <button key={item.id} type="button" aria-label={tr(item.label)} title={tr(item.label)} aria-current={activeTab === item.id ? 'page' : undefined} onClick={() => { setActiveTab(item.id); setMobileNavOpen(false); }} className={`relative flex min-h-11 items-center justify-center rounded-xl p-3 ${activeTab === item.id ? 'bg-emerald-950 text-white' : 'text-slate-600 hover:bg-slate-100'}`}><Icon aria-hidden="true" className="h-5 w-5 shrink-0" /><span className="sr-only">{tr(item.label)}</span>{item.badge > 0 && <span className="absolute right-1 top-0 rounded-full bg-amber-400 px-1 text-[10px] font-bold text-slate-950">{item.badge}</span>}</button>;
       })}
@@ -9459,7 +9459,7 @@ function AdminPortal({
                         <td className="px-4 py-3 text-xs text-slate-700">{primary ? (primary.name || primary.email) : tr("No primary contact")}</td>
                         <td className="px-4 py-3 text-xs text-slate-700">{company.members.length}</td>
                         <td className="px-4 py-3 text-xs font-semibold tabular-nums text-slate-800">{manager ? `${manager.prepaidHoursBalance.toFixed(2)} ${tr("hrs shared")}` : '—'}</td>
-                        <td className="px-5 py-3"><div className="flex flex-wrap justify-end gap-2"><button type="button" onClick={() => { openLoyaltyView('members', 'platinum'); setLoyaltyCompanyFilter(company.name); }} className="min-h-10 rounded-lg border border-slate-300 px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50">{tr("Employees")}</button><button type="button" onClick={() => setManagedLoyaltyCompany(company)} aria-label={tr("Manage {value0}", { value0: company.name })} className="min-h-10 rounded-lg border border-slate-300 px-3 text-xs font-semibold text-slate-800 hover:bg-slate-50">{tr("Manage")}</button>{portalMember && <button type="button" disabled={copyingPortalFor === `${portalMember.organization}:portal`} onClick={() => openCompanyPortal(portalMember)} title={tr("Open company portal")} aria-label={tr("Open portal for {value0}", { value0: company.name })} className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg border border-indigo-200 text-indigo-800 hover:bg-indigo-50 disabled:opacity-40"><ExternalLink className="h-4 w-4" /></button>}</div></td>
+                        <td className="px-5 py-3"><div className="flex justify-end gap-2"><button type="button" onClick={() => setManagedLoyaltyCompany(company)} aria-label={tr("Manage {value0}", { value0: company.name })} aria-haspopup="dialog" title={tr("Manage company")} className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50"><Settings aria-hidden="true" className="h-4 w-4" /></button>{portalMember && <button type="button" disabled={copyingPortalFor === `${portalMember.organization}:portal`} onClick={() => openCompanyPortal(portalMember)} title={tr("Open company portal")} aria-label={tr("Open portal for {value0}", { value0: company.name })} className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-indigo-200 text-indigo-800 hover:bg-indigo-50 disabled:opacity-40"><ExternalLink aria-hidden="true" className="h-4 w-4" /></button>}</div></td>
                       </tr>;
                     })}</tbody>
                   </ResponsiveTable></div> : <p className="p-8 text-center text-sm text-slate-500">{tr("No Platinum companies found.")}</p>;
