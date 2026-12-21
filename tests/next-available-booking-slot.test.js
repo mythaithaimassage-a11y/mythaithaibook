@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 import ts from 'typescript';
+import React from 'react';
+import { createTsLoader } from './helpers/load-ts-module.js';
 
 function loadAvailabilityHook(fetch) {
   let state;
@@ -108,4 +110,79 @@ test('next available search skips closed dates and returns the earliest eligible
   assert.equal(result.slot.time, '10:15 AM');
   assert.equal(result.loading, false);
   assert.equal(result.error, '');
+});
+
+test('the next available date lets customers choose a different time before continuing', () => {
+  const appPath = new URL('../src/App.tsx', import.meta.url).pathname;
+  const source = readFileSync(appPath, 'utf8');
+  const ast = ts.createSourceFile(appPath, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const portal = ast.statements.find((node) => ts.isFunctionDeclaration(node) && node.name?.text === 'CustomerPortal');
+  const names = portal.body.statements.flatMap((statement) => {
+    if (!ts.isVariableStatement(statement)) return [];
+    return statement.declarationList.declarations.flatMap((declaration) => {
+      if (!ts.isCallExpression(declaration.initializer)) return [];
+      if (declaration.initializer.expression.getText(ast) === 'useBusinessBranding') {
+        return ['brandingName', 'brandingPhoto', 'brandingHistory', 'brandingError'];
+      }
+      return declaration.initializer.expression.getText(ast) === 'useState' ? [declaration.name.elements[0].name.text] : [];
+    });
+  });
+  const branch = { id: 1, name: 'Branch' };
+  const service = { id: 1, name: 'Massage', duration: 60, price: 95 };
+  const values = { step: 2 };
+  let index = 0;
+  const load = createTsLoader({
+    react: {
+      ...React,
+      useState(initial) {
+        const name = names[index++];
+        if (!Object.hasOwn(values, name)) {
+          values[name] = typeof initial === 'function' ? initial() : initial;
+          if (name === 'bookingData') values[name] = {
+            ...values[name], service, date: '2026-12-21', time: '10:00 AM',
+            therapist: { id: 1 }, therapist2: { id: 2 },
+          };
+        }
+        return [values[name], (next) => { values[name] = typeof next === 'function' ? next(values[name]) : next; }];
+      },
+      useEffect() {}, useMemo: (compute) => compute(), useRef: (current) => ({ current }),
+    },
+    './localization': { useTranslation: () => ({ translate: (text) => text, locale: 'en-CA' }) },
+    './useTherapistAvailability': {
+      __esModule: true,
+      default: () => ({}),
+      useBookingSlotAvailability: ({ date }) => ({
+        loading: false, error: '', therapistIdsByTime: {},
+        unassignedTherapistCountByTime: date === '2026-12-22' ? { '10:00 AM': 1, '10:15 AM': 1 } : {},
+      }),
+      useNextAvailableBookingSlot: () => ({ loading: false, error: '', slot: { date: '2026-12-22', time: '10:00 AM' } }),
+    },
+  });
+  const { CustomerPortal } = load(appPath, '\nexport { CustomerPortal };\n');
+  const render = () => {
+    index = 0;
+    return CustomerPortal({ branches: [branch], services: [service], therapists: [], onNewBooking() {} });
+  };
+  const find = (node, predicate) => {
+    if (!node || typeof node !== 'object') return undefined;
+    if (Array.isArray(node)) return node.map((child) => find(child, predicate)).find(Boolean);
+    if (predicate(node)) return node;
+    return find(node.props?.children, predicate);
+  };
+  const button = (tree, text) => find(tree, (node) => node.type === 'button' && node.props.children === text);
+  const suggestion = button(render(), 'See available times');
+  assert.ok(suggestion, 'Customers can browse the suggested date');
+  suggestion.props.onClick();
+  assert.equal(values.bookingData.date, '2026-12-22');
+  assert.equal(values.bookingData.time, null);
+  assert.equal(values.bookingData.therapist, null);
+  assert.equal(values.bookingData.therapist2, null);
+  assert.equal(values.step, 2, 'The booking does not advance automatically');
+  const options = render();
+  assert.ok(button(options, '10:00 AM'));
+  const laterTime = button(options, '10:15 AM');
+  assert.ok(laterTime, 'Other available times on that date are offered');
+  laterTime.props.onClick();
+  assert.equal(values.bookingData.time, '10:15 AM');
+  assert.equal(values.step, 2);
 });

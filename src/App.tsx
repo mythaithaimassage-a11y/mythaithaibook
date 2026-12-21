@@ -2772,7 +2772,6 @@ function CustomerPortal({
   const [goldCardRepeatBooking, setGoldCardRepeatBooking] = useState(Boolean(goldCardBookingPrefill?.customer?.email));
   const [step, setStep] = useState(goldCardModal && goldCardBookingPrefill ? 2 : 1);
   const goldCardPrefillApplied = useRef(false);
-  const [nextSlotProceedPending, setNextSlotProceedPending] = useState(false);
   // Confirmation emails link to ?manage=1&ref=MTT-XXXXXX so customers land straight
   // on the cancel/reschedule form with their reference already filled in.
   const [manageDeepLink] = useState(() => {
@@ -3126,13 +3125,6 @@ function CustomerPortal({
 
   const paymentOptions = branchPaymentOptions(bookingData.branch);
   const validBookingTime = selectableAppointmentTimes.includes(bookingData.time);
-  useEffect(() => {
-    if (!nextSlotProceedPending || therapistAvailability.loading) return;
-    setNextSlotProceedPending(false);
-    if (!therapistAvailability.error && validBookingTime) {
-      setStep(goldCardRepeatBooking ? (collectPatientHistory ? 3 : 4) : 3);
-    }
-  }, [nextSlotProceedPending, therapistAvailability.loading, therapistAvailability.error, validBookingTime, goldCardRepeatBooking, collectPatientHistory]);
   useEffect(() => {
     if (!therapistAvailability.loading && !therapistAvailability.error && bookingData.time && !validBookingTime) {
       setBookingData((prev) => ({ ...prev, time: null }));
@@ -3738,22 +3730,21 @@ function CustomerPortal({
                           time: nextAvailableSlot.slot.time,
                         })}
                       </p>
+                      <p className="mb-2">{tr('Choose a time on this date, or select another date above.')}</p>
                       <button
                         type="button"
-                        disabled={nextSlotProceedPending}
                         onClick={() => {
                           setBookingData((prev) => ({
                             ...prev,
                             date: nextAvailableSlot.slot.date,
-                            time: nextAvailableSlot.slot.time,
+                            time: null,
                             therapist: null,
                             therapist2: null,
                           }));
-                          setNextSlotProceedPending(true);
                         }}
-                        className="rounded-lg bg-emerald-800 px-4 py-2 font-semibold text-white hover:bg-emerald-900 disabled:cursor-wait disabled:opacity-60"
+                        className="rounded-lg bg-emerald-800 px-4 py-2 font-semibold text-white hover:bg-emerald-900"
                       >
-                        {tr(nextSlotProceedPending ? 'Checking selected slot…' : 'Book next available slot')}
+                        {tr('See available times')}
                       </button>
                     </div>
                   )}

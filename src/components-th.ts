@@ -265,6 +265,8 @@ export const componentThai: Record<string, string> = {
   'Searching the next 7 days for availability…': 'กำลังค้นหาเวลาว่างใน 7 วันถัดไป…',
   'No available slots were found in the next 7 days. Try another branch or service.': 'ไม่พบช่วงเวลาว่างใน 7 วันถัดไป กรุณาลองเลือกสาขาหรือบริการอื่น',
   'Next available slot: {date} at {time}': 'ช่วงเวลาว่างถัดไป: {date} เวลา {time}',
+  'Choose a time on this date, or select another date above.': 'เลือกเวลาในวันที่นี้ หรือเลือกวันอื่นด้านบน',
+  'See available times': 'ดูเวลาที่ว่าง',
   'Book next available slot': 'จองช่วงเวลาว่างถัดไป',
   'Checking selected slot…': 'กำลังตรวจสอบช่วงเวลาที่เลือก…',
   'Set business hours for all seven days.': 'กำหนดเวลาทำการให้ครบทั้งเจ็ดวัน',
