@@ -8,6 +8,7 @@ import ts from 'typescript';
 import vm from 'node:vm';
 import postcss from 'postcss';
 import { createTsLoader } from './helpers/load-ts-module.js';
+import { membershipDateAfterMonths } from '../lib/membership-dates.js';
 
 const appPath = new URL('../src/App.tsx', import.meta.url).pathname;
 const localizationPath = new URL('../src/localization.tsx', import.meta.url).pathname;
@@ -1361,6 +1362,7 @@ test('Gold onboarding explains automatic digital cards in both languages', () =>
   assert.match(gold, /<dialog[^>]*aria-labelledby="loyalty-onboarding-title"/);
   assert.match(gold, /A digital Gold card will be assigned automatically; no physical card scan is needed\./);
   assert.match(gold, /The customer is emailed their Gold membership details and digital card\./);
+  assert.match(gold, /Benefits remain pending until payment is confirmed/);
   assert.doesNotMatch(gold, /Scan physical Gold card/);
   assert.doesNotMatch(gold, /Company registration\/contact email/);
   assert.doesNotMatch(gold, /<select[^>]*>\s*<option[^>]*>Standard/);
@@ -1371,6 +1373,13 @@ test('Gold onboarding explains automatic digital cards in both languages', () =>
   const platinum = render('loyalty', 'en', { loyaltyDashboard: dashboard, loyaltyOnboardingType: 'platinum', newLoyaltyMember: { membershipType: 'platinum', name: '', email: '', phone: '', organization: '', companyId: '', companyContactEmail: '', initialTopUpPaid: false, isPrimaryOwner: false } });
   assert.match(platinum, /Company registration\/contact email/);
   assert.doesNotMatch(platinum, /A digital Gold card will be assigned automatically/);
+});
+
+test('calendar provides the Gold enrollment shortcut to owner and branch staff', () => {
+  for (const role of ['owner', 'branch_manager', 'branch_receptionist']) {
+    const html = render('calendar', 'en', {}, { dashboardUser: { role, branchIds: ['1'] } });
+    assert.match(html, /aria-label="Enroll in Gold program"/);
+  }
 });
 
 test('loyalty onboarding requests automatic assignment only for Gold and blocks duplicate submissions', async () => {
@@ -1399,6 +1408,30 @@ test('loyalty onboarding requests automatic assignment only for Gold and blocks 
       assert.equal(request.body.autoAssignGoldCard, expectedAutoAssign);
       assert.equal(request.body.goldCardToken, undefined);
     }
+  }
+});
+
+test('Gold onboarding records configured dates only when payment is confirmed', async () => {
+  const start = source.indexOf('  const onboardLoyaltyMember = async (event) => {');
+  const end = source.indexOf('  const recordPlatinumTopUp = async () => {', start);
+  for (const paymentConfirmed of [false, true]) {
+    let body;
+    const ignore = () => {};
+    const submit = vm.runInNewContext(`${source.slice(start, end)}\nonboardLoyaltyMember`, {
+      isOnboardingLoyaltyMember: false, membershipDateAfterMonths,
+      newLoyaltyMember: { membershipType: 'gold', email: 'member@example.com', paidFrom: '2026-12-21', paymentConfirmed },
+      loyaltySettings: { membershipPlans: { gold: { durationMonths: 6 } } },
+      fetch: async (_url, options) => {
+        body = JSON.parse(options.body);
+        return { ok: true, json: async () => ({ member: { membershipType: 'gold', email: 'member@example.com' }, emailSent: true }) };
+      },
+      setIsOnboardingLoyaltyMember: ignore, setLoyaltyOnboardingError: ignore, setLoyaltyError: ignore,
+      setLoyaltyNotice: ignore, setNewLoyaltyMember: ignore, setLoyaltyOnboardingSearch: ignore,
+      setLoyaltyOnboardingType: ignore, loadLoyaltyDashboard: async () => {}, message: (value) => value, Number,
+    });
+    await submit({ preventDefault() {} });
+    assert.equal(body.paidFrom, paymentConfirmed ? '2026-12-21' : '');
+    assert.equal(body.paidThrough, paymentConfirmed ? '2027-06-20' : '');
   }
 });
 

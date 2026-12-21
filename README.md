@@ -229,8 +229,8 @@ capacity and their appointments stay unassigned until staff assigns them.
 Calendar quick booking includes a **Couple massage (2 people)** checkbox.
 When enabled, select an existing active 60- or 90-minute couple package and
 two different therapists available at the same start time. Both guests receive
-the package's duration; pricing comes from the saved couple package, not two
-individual service prices.
+the package's duration; pricing comes from the saved couple package, except
+for an active Gold member as described below.
 
 On staff dashboards, screens below 1024px have a fixed, icon-first bottom bar
 for Home, Booking Calendar, Alerts, Sales & reports (when permitted), and
@@ -864,6 +864,14 @@ code to staff; staff must sign in to see contact details. Card links and QR
 codes should be kept private because they also allow access to rewards and
 booking features. Staff can alternatively find the member by email.
 
+Owners, branch managers and receptionists can enroll from the calendar.
+Enrollment assigns a card without scanning; staff may confirm payment and
+choose a start date, or leave the membership pending. The end date is derived
+from the configured Gold plan duration and checked by the server, including
+when payment is recorded or a physical card is linked. Renewals default to
+today. The booking portal displays the active Gold benefit for the entered
+email and appointment date, using the configured discount.
+
 In appointment details, signed-in owners, branch managers and receptionists can
 scan the member's card (or paste its link). The card must match the booking's
 email. Scanning on the appointment date checks the customer in and applies
@@ -872,6 +880,12 @@ The panel shows the points balance, visit and rewards history, last therapist
 and monthly Hot Stone usage. Branch staff see only their accessible bookings
 and associated transactions. Scanning does not redeem points; points remain
 subject to the existing completed-and-paid visit rules.
+
+For a couple service booked by an active Gold member, both guests are charged
+the matching individual service price, with the Gold discount applied only to
+the member. The matching active individual service must have the same name
+without "Couple", duration and tax rate. Existing couple bookings are repriced
+when scanned; the individual price is then retained for subsequent scans.
 
 After confirming with the customer, staff can add and record one free Hot
 Stone add-on per calendar month during the Gold plan. Older settings above one

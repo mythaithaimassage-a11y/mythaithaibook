@@ -1,14 +1,47 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile } from 'node:fs/promises';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
 import { build } from 'esbuild';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { portalEntry } from '../lib/portal-entry.js';
 import { companyInvitationDraft } from '../lib/company-invitations.js';
 import { createTsLoader } from './helpers/load-ts-module.js';
+
+test('a verified Gold booking displays its configured benefit once per email and date', async () => {
+  const app = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  const start = app.indexOf('  const checkMembershipEligibility = async () => {');
+  const end = app.indexOf('\n  useEffect(() => {', start);
+  assert.ok(start > 0 && end > start);
+  let visible = false;
+  let benefit;
+  const seen = { current: '' };
+  const data = { eligible: true, membershipType: 'gold', discountPercent: 15, paidFrom: '2026-01-01', paidThrough: '2026-12-31', freeHotStonePerMonth: 0 };
+  const check = vm.runInNewContext(`(() => { ${app.slice(start, end)} return checkMembershipEligibility; })()`, {
+    bookingData: { customer: { email: 'member@example.com' }, date: '2026-12-21' },
+    membershipCheckVersion: { current: 0 }, shownGoldBenefit: seen,
+    setMembershipCheckLoading() {}, setMembershipCheckFailed() {}, setMembershipCheckMessage() {},
+    setMembershipBenefit(value) { benefit = value; }, setShowGoldBenefit(value) { visible = value; },
+    loyaltyProgram: { pointsPerSession: 100 }, URLSearchParams,
+    fetch: async () => ({ ok: true, json: async () => data }),
+  });
+  await check();
+  assert.equal(visible, true);
+  assert.equal(benefit.discountPercent, 15);
+  visible = false;
+  await check();
+  assert.equal(visible, false, 'Repeated checks do not repeatedly interrupt the customer');
+  data.membershipType = 'silver';
+  seen.current = '';
+  await check();
+  assert.equal(visible, false);
+  assert.match(app, /Your Gold benefits/);
+  assert.match(app, /membershipBenefit\.discountPercent}% off your service\. Enjoy!/);
+});
 
 test('company invitations prepare drafts with the employee signup link', () => {
   const joinUrl = 'https://example.com/?joinToken=signup-token';

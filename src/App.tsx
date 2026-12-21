@@ -42,6 +42,8 @@ import { portalEntry } from '../lib/portal-entry.js';
 import { companyInvitationDraft } from '../lib/company-invitations.js';
 import { groupPlatinumCompanies } from '../lib/loyalty-companies.js';
 import { bookingTaxTreatment } from '../lib/booking-tax.js';
+import { goldCoupleIndividualService } from '../lib/gold-appointment.js';
+import { membershipDateAfterMonths, membershipToday } from '../lib/membership-dates.js';
 import { DEFAULT_THERAPIST_END, DEFAULT_THERAPIST_START, isTherapistScheduledAtBranch } from '../lib/work-schedule.js';
 import { couplePairCandidates, filterCoupleCalendarEvents } from '../lib/couple-pairing.js';
 import useTherapistAvailability, { useBookingSlotAvailability, useNextAvailableBookingSlot } from './useTherapistAvailability';
@@ -57,16 +59,6 @@ import { calendarEventRange, calendarEventStyle } from '../lib/calendar-layout.j
 const MOCK_BRANCHES = [
   { id: 1, name: "Mississauga Central", address: "4310 Sherwoodtowne Blvd", city: "Mississauga, ON", phone: "+1 437 848 4436" }
 ];
-
-function membershipDateAfterMonths(startDate, months) {
-  const [year, month, day] = String(startDate).split('-').map(Number);
-  if (!year || !month || !day) return '';
-  const target = new Date(year, month - 1 + months, 1, 12);
-  const targetLastDay = new Date(target.getFullYear(), target.getMonth() + 1, 0, 12).getDate();
-  target.setDate(Math.min(day, targetLastDay));
-  target.setDate(target.getDate() - 1);
-  return `${target.getFullYear()}-${String(target.getMonth() + 1).padStart(2, '0')}-${String(target.getDate()).padStart(2, '0')}`;
-}
 
 const INITIAL_SERVICES = [
   // Thai Traditional Massage (Deep Tissue - No oil)
@@ -2471,7 +2463,8 @@ function AdminGate({ children }) {
 
 function GoldCardPortal({ token, branches, services, therapists, sheetsWebhookUrl, onNewBooking }) {
   const [cardData, setCardData] = useState(null);
-  const [form, setForm] = useState({ name: '', email: '', phone: '', paidFrom: '', paidThrough: '' });
+  const [form, setForm] = useState({ name: '', email: '', phone: '', paidFrom: membershipToday() });
+  const [goldPaymentConfirmed, setGoldPaymentConfirmed] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [staffDashboard, setStaffDashboard] = useState(null);
@@ -2510,7 +2503,10 @@ function GoldCardPortal({ token, branches, services, therapists, sheetsWebhookUr
       const response = await fetch('/api/booking?view=loyalty-member', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...form, membershipType: 'gold', goldCardToken: token }),
+        body: JSON.stringify({
+          name: form.name, email: form.email, phone: form.phone, membershipType: 'gold', goldCardToken: token,
+          ...(goldPaymentConfirmed ? { paidFrom: form.paidFrom, paidThrough: membershipDateAfterMonths(form.paidFrom, Number(cardData?.goldPlan?.durationMonths)) } : {}),
+        }),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.message || 'Unable to link this Gold card.');
@@ -2627,11 +2623,14 @@ function GoldCardPortal({ token, branches, services, therapists, sheetsWebhookUr
               <label className="block text-xs font-semibold text-slate-700">Member name<input required maxLength={120} value={form.name} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))} className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-sm" /></label>
               <label className="block text-xs font-semibold text-slate-700">Email<input required type="email" maxLength={254} value={form.email} onChange={(event) => setForm((current) => ({ ...current, email: event.target.value }))} className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-sm" /></label>
               <label className="block text-xs font-semibold text-slate-700">Phone (optional)<input type="tel" maxLength={50} value={form.phone} onChange={(event) => setForm((current) => ({ ...current, phone: event.target.value }))} className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-sm" /></label>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <label className="block text-xs font-semibold text-slate-700">Paid from<input type="date" value={form.paidFrom} onChange={(event) => setForm((current) => ({ ...current, paidFrom: event.target.value }))} className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-sm" /></label>
-                <label className="block text-xs font-semibold text-slate-700">Paid through<input type="date" value={form.paidThrough} onChange={(event) => setForm((current) => ({ ...current, paidThrough: event.target.value }))} className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-sm" /></label>
-              </div>
-              <button type="submit" disabled={isSaving} className="min-h-12 w-full rounded-xl bg-amber-800 px-4 py-3 text-sm font-bold text-white hover:bg-amber-900 disabled:opacity-50">{isSaving ? 'Linking card…' : 'Link card to Gold member'}</button>
+              {cardData.goldPlan ? <>
+                <label className="flex items-center gap-2 rounded-lg bg-amber-50 p-3 text-xs"><input type="checkbox" checked={goldPaymentConfirmed} onChange={(event) => setGoldPaymentConfirmed(event.target.checked)} />Payment confirmed: ${Number(cardData.goldPlan.monthlyFee).toFixed(2)} · {cardData.goldPlan.durationMonths} months</label>
+                {goldPaymentConfirmed && <div className="grid gap-3 sm:grid-cols-2">
+                  <label className="block text-xs font-semibold text-slate-700">Start date<input required type="date" value={form.paidFrom} onChange={(event) => setForm((current) => ({ ...current, paidFrom: event.target.value }))} className="mt-1.5 w-full rounded-xl border border-slate-300 px-3 py-3 text-sm" /></label>
+                  <p className="text-xs font-semibold text-slate-700">End date<br /><span className="mt-1.5 block text-sm">{membershipDateAfterMonths(form.paidFrom, Number(cardData.goldPlan.durationMonths)) || '—'}</span></p>
+                </div>}
+              </> : <p role="alert" className="text-xs text-rose-700">Unable to load the Gold plan. Refresh and try again.</p>}
+              <button type="submit" disabled={isSaving || !cardData.goldPlan || (goldPaymentConfirmed && !membershipDateAfterMonths(form.paidFrom, Number(cardData.goldPlan.durationMonths)))} className="min-h-12 w-full rounded-xl bg-amber-800 px-4 py-3 text-sm font-bold text-white hover:bg-amber-900 disabled:opacity-50">{isSaving ? 'Linking card…' : 'Link card to Gold member'}</button>
             </form>
           )}
 
@@ -2802,6 +2801,9 @@ function CustomerPortal({
   const [membershipCheckLoading, setMembershipCheckLoading] = useState(Boolean(goldCardBookingPrefill?.customer?.email));
   const [membershipCheckFailed, setMembershipCheckFailed] = useState(false);
   const membershipCheckVersion = useRef(0);
+  const [showGoldBenefit, setShowGoldBenefit] = useState(false);
+  const goldBenefitDialog = useRef(null);
+  const shownGoldBenefit = useRef('');
   const [showGoldPlanDialog, setShowGoldPlanDialog] = useState(false);
   const [squareEnabled, setSquareEnabled] = useState(false);
   const [squareCheckoutLoading, setSquareCheckoutLoading] = useState(false);
@@ -3031,6 +3033,8 @@ function CustomerPortal({
   const updateCustomer = (field, val) => {
     if (field === 'email') {
       membershipCheckVersion.current += 1;
+      setShowGoldBenefit(false);
+      shownGoldBenefit.current = '';
       setMembershipBenefit(null);
       setMembershipCheckMessage('');
       setMembershipCheckFailed(false);
@@ -3056,6 +3060,11 @@ function CustomerPortal({
       if (requestVersion !== membershipCheckVersion.current) return;
       if (data.eligible) {
         setMembershipBenefit(data);
+        const benefitKey = `${email.toLowerCase()}|${bookingData.date}`;
+        if (data.membershipType === 'gold' && shownGoldBenefit.current !== benefitKey) {
+          shownGoldBenefit.current = benefitKey;
+          setShowGoldBenefit(true);
+        }
         const planName = data.membershipType === 'gold' ? 'Gold' : data.membershipType === 'platinum' ? 'Platinum' : 'Silver';
         const benefits = data.membershipType === 'platinum'
           ? `${data.discountPercent}% off services, $${data.hotStoneDiscount} off Hot Stone add-ons, ${Number(data.hoursBalance).toFixed(2)} prepaid hours remain`
@@ -3080,8 +3089,16 @@ function CustomerPortal({
   useEffect(() => {
     membershipCheckVersion.current += 1;
     setMembershipBenefit(null);
+    setShowGoldBenefit(false);
+    shownGoldBenefit.current = '';
     if (bookingData.customer.email.trim()) void checkMembershipEligibility();
   }, [bookingData.date]);
+
+  useEffect(() => {
+    const element = goldBenefitDialog.current;
+    if (showGoldBenefit && element) element.showModal();
+    return () => { if (element?.open) element.close(); };
+  }, [showGoldBenefit]);
 
   const updateIntake = (field, val) => {
     setBookingData(prev => ({
@@ -3129,6 +3146,10 @@ function CustomerPortal({
     }
   }, [paymentOptions.clinic, paymentOptions.deposit, paymentOptions.full, bookingData.paymentOption]);
 
+  const goldCoupleService = membershipBenefit?.membershipType === 'gold' && isCoupleService
+    ? goldCoupleIndividualService(bookingData.service, services)
+    : null;
+  const goldCouplePriceMissing = membershipBenefit?.membershipType === 'gold' && isCoupleService && !goldCoupleService;
   const calculateFinancials = () => {
     const empty = {
       base: 0, hotStoneBase: 0, hotStoneDiscountAmount: 0, platinumSurcharge: 0,
@@ -3137,10 +3158,10 @@ function CustomerPortal({
     if (!bookingData.service) return empty;
     // The eligibility endpoint reports the plan as `membershipType`.
     const plan = membershipBenefit?.membershipType;
-    const base = bookingData.service.price;
+    const base = goldCoupleService ? Math.round(Number(goldCoupleService.price) * 200) / 100 : bookingData.service.price;
     const hotStoneBase = bookingData.hotStoneAddOn && hotStoneAddOnService ? hotStoneAddOnService.price : 0;
 
-    const serviceDiscount = Math.round(base * (membershipBenefit?.discountPercent || 0)) / 100;
+    const serviceDiscount = Math.round((goldCoupleService ? Number(goldCoupleService.price) : base) * (membershipBenefit?.discountPercent || 0)) / 100;
 
     let hotStoneDiscountAmount = 0;
     if (hotStoneBase > 0) {
@@ -3229,6 +3250,11 @@ function CustomerPortal({
 
   const handleFinalSubmit = async (e) => {
     e.preventDefault();
+    if (goldCouplePriceMissing) {
+      setSheetsSyncStatus('error');
+      setSheetsSyncReason('The individual service price for this couple appointment is unavailable. Please contact the clinic.');
+      return;
+    }
     if (goldCardRepeatBooking && (membershipCheckLoading || membershipCheckFailed)) {
       setSheetsSyncStatus('error');
       setSheetsSyncReason('Confirm your Gold membership benefits before completing this booking.');
@@ -3345,6 +3371,13 @@ function CustomerPortal({
 
   return (
     <div className={`mx-auto my-0 overflow-hidden bg-white ${goldCardModal ? 'max-w-none' : 'max-w-6xl sm:my-6 sm:rounded-2xl sm:border sm:border-slate-200 sm:shadow-sm'}`}>
+      {showGoldBenefit && membershipBenefit?.membershipType === 'gold' && <dialog ref={goldBenefitDialog} onClose={() => setShowGoldBenefit(false)} aria-labelledby="gold-benefit-title" className="m-auto w-[calc(100%_-_2rem)] max-w-md rounded-2xl bg-white p-5 shadow-2xl backdrop:bg-slate-950/60">
+        <h2 id="gold-benefit-title" className="text-lg font-bold text-amber-950">Your Gold benefits</h2>
+        <p className="mt-2 text-sm text-stone-700">You have an active Gold membership with {membershipBenefit.discountPercent}% off your service. Enjoy!</p>
+        <p className="mt-2 text-xs text-stone-600">Active from {membershipBenefit.paidFrom} through {membershipBenefit.paidThrough}. Your eligible discount is applied automatically.</p>
+        {isCoupleService && <p className="mt-2 text-xs text-stone-600">Gold benefits apply only to the member; the second guest pays the individual service price.</p>}
+        <button type="button" onClick={() => setShowGoldBenefit(false)} className="mt-4 rounded-lg bg-amber-800 px-4 py-2 text-sm font-bold text-white">Continue booking</button>
+      </dialog>}
       {!goldCardModal && <>
       {/* Clinic Header Banner */}
       <div className="relative overflow-hidden bg-gradient-to-br from-slate-950 via-emerald-950 to-emerald-800 px-4 py-5 text-white sm:px-8 sm:py-8">
@@ -3888,9 +3921,11 @@ function CustomerPortal({
                         : `You are paying $${financials.deposit.toFixed(2)} online today. Cancel at least 24 hours before your appointment for a full refund; cancellations within 24 hours are not refundable.`}{' '}
                       Rescheduling is free. Please review our <a href="/terms-of-service" target="_blank" rel="noopener noreferrer" className="font-semibold text-emerald-800 underline">Terms</a> and <a href="/privacy-policy" target="_blank" rel="noopener noreferrer" className="font-semibold text-emerald-800 underline">Privacy Policy</a>.
                     </p>
+                    {goldCouplePriceMissing && <p role="alert" className="text-xs text-rose-700">The individual service price for this couple appointment is unavailable. Please contact the clinic.</p>}
+                    {goldCoupleService && <p className="text-xs text-amber-900">Both guests are charged the individual service price. Gold benefits apply only to the member.</p>}
                     <button
                       type="submit"
-                      disabled={!bookingData.service || !bookingData.customer.email || !validBookingTime || therapistAvailability.loading || Boolean(therapistAvailability.error) || availableTherapistCount < (isCoupleService ? 2 : 1) || isSubmitting || (goldCardRepeatBooking && (membershipCheckLoading || membershipCheckFailed)) || (collectPatientHistory && !medicalHistorySkipped && bookingData.intake.historyMode === 'reuse' && !bookingData.intake.preCollectionConsent) || !paymentOptions[bookingData.paymentOption]}
+                      disabled={goldCouplePriceMissing || !bookingData.service || !bookingData.customer.email || !validBookingTime || therapistAvailability.loading || Boolean(therapistAvailability.error) || availableTherapistCount < (isCoupleService ? 2 : 1) || isSubmitting || (goldCardRepeatBooking && (membershipCheckLoading || membershipCheckFailed)) || (collectPatientHistory && !medicalHistorySkipped && bookingData.intake.historyMode === 'reuse' && !bookingData.intake.preCollectionConsent) || !paymentOptions[bookingData.paymentOption]}
                       className="min-h-12 w-full rounded-xl bg-emerald-800 px-5 py-3 text-sm font-bold text-white hover:bg-emerald-900 disabled:cursor-not-allowed disabled:opacity-40"
                     >
                       {isSubmitting
@@ -4351,10 +4386,12 @@ function CustomerPortal({
                       {bookingData.branch?.name} • {bookingData.date} at {bookingData.time}
                     </div>
                   </div>
-                  <span className="text-stone-900 font-bold">${bookingData.service?.price.toFixed(2)}</span>
+                  <span className="text-stone-900 font-bold">${financials.base.toFixed(2)}</span>
                 </div>
 
                 <div className="space-y-1.5 text-xs text-stone-600">
+                  {goldCouplePriceMissing && <p role="alert" className="text-rose-700">The individual service price for this couple appointment is unavailable. Please contact the clinic.</p>}
+                  {goldCoupleService && <p className="text-amber-900">Both guests are charged the individual service price. Gold benefits apply only to the member.</p>}
                   <div className="flex justify-between">
                     <span>{isCoupleService ? 'Guest 1 therapist:' : 'Therapist:'}</span>
                     <span className="font-semibold text-stone-800">{bookingData.therapist?.name || 'Any Available'}</span>
@@ -4499,7 +4536,7 @@ function CustomerPortal({
               </button>
               <button
                 type="submit"
-                disabled={isSubmitting}
+                disabled={isSubmitting || goldCouplePriceMissing}
                 className="px-8 py-3 bg-emerald-800 text-white font-bold rounded-xl hover:bg-emerald-900 shadow-md transition flex items-center disabled:opacity-50"
               >
                 {isSubmitting ? (
@@ -5198,7 +5235,7 @@ function AdminPortal({
   const [loyaltyOnboardingError, setLoyaltyOnboardingError] = useState('');
   const loyaltyOnboardingDialog = useRef(null);
   const [newLoyaltyMember, setNewLoyaltyMember] = useState({
-    name: '', email: '', phone: '', membershipType: 'gold', organization: '', companyId: '', companyContactEmail: '', paidThrough: '', initialTopUpPaid: false, isPrimaryOwner: false,
+    name: '', email: '', phone: '', membershipType: 'gold', organization: '', companyId: '', companyContactEmail: '', paidFrom: '', paymentConfirmed: false, initialTopUpPaid: false, isPrimaryOwner: false,
   });
   const [isOnboardingLoyaltyMember, setIsOnboardingLoyaltyMember] = useState(false);
   const [managedLoyaltyMember, setManagedLoyaltyMember] = useState(null);
@@ -5783,7 +5820,7 @@ function AdminPortal({
     : company.members.find((member) => member.isPrimaryContact && member.companyContactEmail) || company.members.find((member) => member.companyContactEmail);
 
   const openLoyaltyOnboarding = (membershipType) => {
-    setNewLoyaltyMember({ name: '', email: '', phone: '', membershipType, organization: '', companyId: '', companyContactEmail: '', paidThrough: '', initialTopUpPaid: false, isPrimaryOwner: false });
+    setNewLoyaltyMember({ name: '', email: '', phone: '', membershipType, organization: '', companyId: '', companyContactEmail: '', paidFrom: membershipToday(), paymentConfirmed: false, initialTopUpPaid: false, isPrimaryOwner: false });
     setLoyaltyOnboardingSearch('');
     setLoyaltyOnboardingError('');
     setLoyaltyOnboardingType(membershipType);
@@ -5805,7 +5842,17 @@ function AdminPortal({
       const response = await fetch('/api/booking?view=loyalty-member', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...newLoyaltyMember, ...(newLoyaltyMember.membershipType === 'gold' ? { autoAssignGoldCard: true } : {}) }),
+        body: JSON.stringify({
+          ...newLoyaltyMember,
+          paidFrom: '',
+          ...(newLoyaltyMember.membershipType === 'gold'
+            ? {
+                autoAssignGoldCard: true,
+                paidFrom: newLoyaltyMember.paymentConfirmed ? newLoyaltyMember.paidFrom : '',
+                paidThrough: newLoyaltyMember.paymentConfirmed ? membershipDateAfterMonths(newLoyaltyMember.paidFrom, Number(loyaltySettings.membershipPlans.gold.durationMonths)) : '',
+              }
+            : {}),
+        }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || 'Unable to onboard member.');
@@ -5816,7 +5863,7 @@ function AdminPortal({
           : message("Membership saved and eligibility details emailed to {value0}.", { value0: data.member.email })
         : message("Membership saved, but the email could not be sent: {value0}", { value0: (data.emailError || message("check Gmail configuration and retry.")) });
       setLoyaltyNotice(message("{value0}{value1}", { value0: membershipEmailNotice, value1: platinumNextStep }));
-      setNewLoyaltyMember({ name: '', email: '', phone: '', membershipType: 'gold', organization: '', companyId: '', companyContactEmail: '', paidThrough: '', initialTopUpPaid: false, isPrimaryOwner: false });
+      setNewLoyaltyMember({ name: '', email: '', phone: '', membershipType: 'gold', organization: '', companyId: '', companyContactEmail: '', paidFrom: '', paymentConfirmed: false, initialTopUpPaid: false, isPrimaryOwner: false });
       setLoyaltyOnboardingSearch('');
       setLoyaltyOnboardingType('');
       await loadLoyaltyDashboard();
@@ -7983,6 +8030,7 @@ function AdminPortal({
               {!calendarFullscreen && <p className="calendar-help text-xs text-stone-500">{tr("Live appointments and quick manual booking.")}</p>}
             </div>
             <div className="calendar-actions flex flex-wrap items-center gap-2">
+              {['owner', 'branch_manager', 'branch_receptionist'].includes(dashboardUser.role) && <EnrollGold standalone />}
               <label className="calendar-search relative"><span className="sr-only">{tr("Search appointments")}</span><Search className="absolute left-3 top-2.5 h-4 w-4 text-blue-600" /><input type="search" value={calendarSearch} onChange={(event) => setCalendarSearch(event.target.value)} placeholder={tr("Search appointments")} className="h-9 w-48 rounded-full border border-blue-200 pl-9 pr-3 text-xs" /></label>
               <label className="calendar-view"><span className="sr-only">{tr("Calendar view")}</span><select value={resolvedCalendarViewMode} onChange={(event) => setCalendarViewMode(event.target.value)} className="h-9 rounded-full border border-blue-200 bg-white px-4 text-xs text-blue-700"><option value="daily">{tr("Daily")}</option><option value="therapists">{tr("Therapist schedule")}</option><option value="agenda">{tr("Agenda")}</option></select></label>
               <button type="button" onClick={toggleCalendarFullscreen} aria-label={tr(calendarFullscreen ? 'Exit fullscreen calendar' : 'Fit calendar to screen')}
@@ -9430,7 +9478,16 @@ function AdminPortal({
                       <span><strong>{tr("Payment confirmed:")}</strong> ${Number(loyaltySettings.membershipPlans.platinum.topUpPrice).toFixed(2)} · {loyaltySettings.membershipPlans.platinum.includedHours} {tr("prepaid hours")}</span>
                     </label>}
                   </>}
-                  {newLoyaltyMember.membershipType === 'gold' && <label className="text-xs font-semibold text-slate-600">{tr("Paid through")}<input type="date" value={newLoyaltyMember.paidThrough} onChange={(event) => setNewLoyaltyMember((current) => ({ ...current, paidThrough: event.target.value }))} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm" /></label>}
+                  {newLoyaltyMember.membershipType === 'gold' && <>
+                    <label className="sm:col-span-2 flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
+                      <input type="checkbox" checked={Boolean(newLoyaltyMember.paymentConfirmed)} onChange={(event) => setNewLoyaltyMember((current) => ({ ...current, paymentConfirmed: event.target.checked }))} />
+                      <span>{tr("Payment confirmed:")} ${Number(loyaltySettings.membershipPlans.gold.monthlyFee).toFixed(2)} · {tr("{value0} months", { value0: loyaltySettings.membershipPlans.gold.durationMonths })}</span>
+                    </label>
+                    {newLoyaltyMember.paymentConfirmed ? <>
+                      <label className="text-xs font-semibold text-slate-600">{tr("Start date")}<input required type="date" value={newLoyaltyMember.paidFrom} onChange={(event) => setNewLoyaltyMember((current) => ({ ...current, paidFrom: event.target.value }))} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm" /></label>
+                      <p className="text-xs font-semibold text-slate-600">{tr("End date")}<span className="mt-2 block text-sm">{membershipDateAfterMonths(newLoyaltyMember.paidFrom, Number(loyaltySettings.membershipPlans.gold.durationMonths)) || '—'}</span></p>
+                    </> : <p className="sm:col-span-2 text-xs text-slate-600">{tr("Benefits remain pending until payment is confirmed.")}</p>}
+                  </>}
                 </div>
                 {loyaltyOnboardingType === 'gold' && <div className="space-y-2 text-xs text-slate-500"><p>{tr("A digital Gold card will be assigned automatically; no physical card scan is needed.")}</p><p>{tr("The customer is emailed their Gold membership details and digital card.")}</p></div>}
                 {loyaltyOnboardingError && <p role="alert" className="rounded-lg bg-rose-50 p-3 text-sm text-rose-800">{tr(loyaltyOnboardingError)}</p>}
@@ -9585,7 +9642,7 @@ function AdminPortal({
                   <button type="button" disabled={!loyaltySettings.enabled || member.pointsBalance < loyaltySettings.redemptionPoints || !member.receiptCandidates?.length} onClick={() => action(() => { setSelectedLoyaltyMember(member); setLoyaltyRedeemPoints(String(loyaltySettings.redemptionPoints)); setLoyaltyRedeemBookingId(member.receiptCandidates?.[0]?.bookingId || ''); })} className={button}><Award className="h-4 w-4" />{tr("Redeem points")}</button>
                   {member.membershipType === 'platinum' && member.isPrimaryContact && <button type="button" disabled={!loyaltySettings.enabled} onClick={() => action(() => setSelectedTopUpMember(member))} className={button}><DollarSign className="h-4 w-4" />{tr("Record top-up")}</button>}
                   {member.membershipType === 'platinum' && !member.isPrimaryContact && <button type="button" disabled={loyaltyActionId === member.email} onClick={() => action(() => makePrimaryContact(member))} className={button}><UserCheck className="h-4 w-4" />{tr("Make primary contact")}</button>}
-                  {['gold', 'silver'].includes(member.membershipType) && <button type="button" onClick={() => action(() => { const start = member.paidFrom || new Date().toISOString().slice(0, 10); setSelectedMembershipPayment(member); setMembershipPaidFrom(start); setMembershipPaidThrough(member.paidThrough || membershipDateAfterMonths(start, member.membershipType === 'gold' ? Number(loyaltySettings.membershipPlans.gold.durationMonths) || 2 : 1)); })} className={button}><CreditCard className="h-4 w-4" />{tr("Record payment")}</button>}
+                  {['gold', 'silver'].includes(member.membershipType) && <button type="button" onClick={() => action(() => { const start = member.membershipType === 'gold' ? membershipToday() : member.paidFrom || new Date().toISOString().slice(0, 10); setSelectedMembershipPayment(member); setMembershipPaidFrom(start); setMembershipPaidThrough(member.membershipType === 'gold' ? membershipDateAfterMonths(start, Number(loyaltySettings.membershipPlans.gold.durationMonths)) : member.paidThrough || membershipDateAfterMonths(start, 1)); })} className={button}><CreditCard className="h-4 w-4" />{tr("Record payment")}</button>}
                   {member.membershipType === 'platinum' && member.organization && member.companyContactEmail && <><button type="button" disabled={copyingPortalFor === `${member.organization}:portal`} onClick={() => action(() => openCompanyPortal(member))} className={button}><ExternalLink className="h-4 w-4" />{tr("Open company portal")}</button><button type="button" disabled={copyingPortalFor === `${member.organization}:join`} onClick={() => action(() => copyCompanySignupLink(member))} className={button}><UserPlus className="h-4 w-4" />{tr("Copy employee signup link")}</button></>}
                 </div>
                 <div className="flex flex-wrap gap-2 border-t border-slate-100 pt-4"><button type="button" onClick={() => action(() => setMemberPendingRemoval(member))} className="min-h-10 rounded-lg px-3 text-xs font-semibold text-rose-700 hover:bg-rose-50">{tr("Remove member")}</button>{['silver', 'platinum'].includes(member.membershipType) && member.organization && <button type="button" onClick={() => action(() => setCompanyPendingRemoval(member.organization))} className="min-h-10 rounded-lg px-3 text-xs font-semibold text-rose-700 hover:bg-rose-50">{tr("Remove company")}</button>}</div>
@@ -9624,7 +9681,7 @@ function AdminPortal({
                 <p className="rounded-xl bg-emerald-50 p-3 text-xs leading-5 text-emerald-900">{tr("Record the paid membership period. Gold requests are activated only after the clinic confirms payment; the dates control when its discount is active.")} {selectedMembershipPayment.membershipType === 'silver' ? tr("This updates all employees onboarded under this corporate account and emails each one.") : tr("This activates the member discount and emails a payment confirmation.")}</p>
                 <label className="block text-xs font-semibold text-slate-600">{tr("Start date")}<input type="date" required value={membershipPaidFrom} onChange={(event) => { setMembershipPaidFrom(event.target.value); setMembershipPaidThrough(membershipDateAfterMonths(event.target.value, selectedMembershipPayment.membershipType === 'gold' ? Number(loyaltySettings.membershipPlans.gold.durationMonths) || 2 : 1)); }} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm text-slate-900" />
                 </label>
-                <label className="block text-xs font-semibold text-slate-600">{tr("End date")}<input type="date" required value={membershipPaidThrough} onChange={(event) => setMembershipPaidThrough(event.target.value)} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm text-slate-900" />
+                <label className="block text-xs font-semibold text-slate-600">{tr("End date")}<input type="date" required readOnly={selectedMembershipPayment.membershipType === 'gold'} value={membershipPaidThrough} onChange={(event) => setMembershipPaidThrough(event.target.value)} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm text-slate-900" />
                 </label>
                 <div className="flex justify-end gap-2 pt-1"><button type="button" onClick={() => setSelectedMembershipPayment(null)} className="rounded-lg border border-slate-200 px-4 py-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-50">{tr("Cancel")}</button><button type="submit" disabled={!!loyaltyActionId || !membershipPaidFrom || !membershipPaidThrough || membershipPaidFrom > membershipPaidThrough} className="rounded-lg bg-emerald-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-emerald-800 disabled:opacity-50">{loyaltyActionId ? tr("Recording…") : tr("Record payment & notify")}</button></div>
               </form>
@@ -10525,15 +10582,11 @@ function AdminPortal({
                         name={booking.customerName || ''}
                         email={(booking.email || '').trim().toLowerCase()}
                         phone={booking.phone || ''}
-                        durationMonths={Number(loyaltySettings.membershipPlans.gold.durationMonths) || 2}
                         onEnrolled={(result) => {
                           const cardId = result.goldCard?.cardId ? ` (${result.goldCard.cardId})` : '';
-                          setLoyaltyNotice(result.emailSent
-                            ? `Gold member enrolled${cardId}; digital card emailed to ${booking.email}.`
-                            : `Gold member enrolled${cardId}, but the card email failed: ${result.emailError || 'check Gmail configuration and retry.'}`);
-                          setSelectedCalendarEvent(null);
-                          openLoyaltyView('members', 'gold');
-                          setActiveTab('loyalty');
+                          setReceiptNotice(result.emailSent
+                            ? `Gold member saved${cardId}; digital card emailed to ${booking.email}.`
+                            : `Gold member saved${cardId}, but the card email failed: ${result.emailError || 'check Gmail configuration and retry.'}`);
                         }}
                       />}
                       {['owner', 'branch_manager', 'branch_receptionist'].includes(dashboardUser.role) && !['Cancelled', 'Completed', 'No Show'].includes(booking.status) && (

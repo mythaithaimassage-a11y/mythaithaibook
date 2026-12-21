@@ -7,6 +7,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import jsQR from 'jsqr';
 import ts from 'typescript';
+import { membershipDateAfterMonths, membershipToday } from '../lib/membership-dates.js';
 
 const require = createRequire(import.meta.url);
 const token = 'A'.repeat(43);
@@ -50,6 +51,7 @@ function harness(file, options = {}) {
       };
       if (path === './gold-card-scan') return parseModule.exports;
       if (path === './GoldCardScanner') return { default: () => null };
+      if (path === '../lib/membership-dates.js') return { membershipDateAfterMonths, membershipToday };
       if (path === 'jsqr') return { default: options.decode || (() => null) };
       return require(path);
     },
@@ -107,7 +109,7 @@ test('calendar enrollment requests an automatically assigned card without scanni
   let request;
   let enrolled;
   const h = harness('EnrollGold.tsx', {
-    states: { 0: false, 1: true },
+    states: { 0: false, 1: true, 11: { durationMonths: 6, monthlyFee: 99 } },
     fetch: async (url, options) => {
       request = { url, body: JSON.parse(options.body) };
       return { ok: true, json: async () => ({ emailSent: true }) };
@@ -123,7 +125,66 @@ test('calendar enrollment requests an automatically assigned card without scanni
   assert.equal(request.body.autoAssignGoldCard, true);
   assert.equal(request.body.goldCardToken, undefined);
   assert.equal(request.body.email, 'member@example.com');
+  assert.equal(request.body.paidFrom, undefined);
+  assert.equal(request.body.paidThrough, undefined);
   assert.equal(enrolled.emailSent, true);
+});
+
+test('calendar enrollment records dates only after payment confirmation using the loaded plan', async () => {
+  let request;
+  const h = harness('EnrollGold.tsx', {
+    states: { 0: false, 1: true, 2: '2026-12-21', 10: true, 11: { durationMonths: 6, monthlyFee: 99 } },
+    fetch: async (_url, options) => {
+      request = JSON.parse(options.body);
+      return { ok: true, json: async () => ({ emailSent: true }) };
+    },
+  });
+  const tree = h.render({ name: 'Member', email: 'member@example.com', phone: '' });
+  await find(tree, (item) => item.type === 'form').props.onSubmit({ preventDefault() {} });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(request.paidFrom, '2026-12-21');
+  assert.equal(request.paidThrough, '2027-06-20');
+});
+
+test('calendar enrollment loads the configured plan and reports loading failures', async () => {
+  for (const fail of [false, true]) {
+    const h = harness('EnrollGold.tsx', {
+      states: { 1: true },
+      fetch: async () => ({ ok: !fail, json: async () => ({ enabled: true, membershipPlans: { gold: { durationMonths: 6, monthlyFee: 99 } } }) }),
+    });
+    const props = { standalone: true };
+    h.render(props);
+    h.effects[1]();
+    await new Promise((resolve) => setImmediate(resolve));
+    const tree = h.render(props);
+    assert.equal(h.states.get(11)?.durationMonths, fail ? undefined : 6);
+    assert.equal(Boolean(find(tree, (item) => item.props?.role === 'alert')), fail);
+  }
+});
+
+test('scanned-card enrollment includes a configured date range only for confirmed payment', async () => {
+  const source = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  const start = source.indexOf('  const onboardMember = async (event) => {');
+  const end = source.indexOf('  const bookAgain = async () => {', start);
+  assert.ok(start > 0 && end > start);
+  for (const confirmed of [false, true]) {
+    let body;
+    const ignore = () => {};
+    const submit = vm.runInNewContext(`${source.slice(start, end)}\nonboardMember`, {
+      form: { name: 'Member', email: 'member@example.com', phone: '', paidFrom: '2026-12-21' },
+      goldPaymentConfirmed: confirmed, cardData: { goldPlan: { durationMonths: 6 }, card: { cardId: 'MTT-1' } },
+      token, membershipDateAfterMonths, setIsSaving: ignore, setError: ignore, setNotice: ignore, setCardData: ignore,
+      loadCard: async () => ({}),
+      fetch: async (_url, options) => {
+        body = JSON.parse(options.body);
+        return { ok: true, json: async () => ({ emailSent: true, member: { name: 'Member' } }) };
+      },
+    });
+    await submit({ preventDefault() {} });
+    assert.equal(body.goldCardToken, token);
+    assert.equal(body.paidFrom, confirmed ? '2026-12-21' : undefined);
+    assert.equal(body.paidThrough, confirmed ? '2027-06-20' : undefined);
+  }
 });
 
 test('automatic assignment skips unavailable cards and retries a concurrent claim', async () => {
@@ -279,6 +340,7 @@ test('appointment scan checks in without using Hot Stone until the customer conf
     visits: [], history: [],
   };
   const h = harness('GoldAppointment.tsx', {
+    states: { 6: 'gold' },
     window: { location: { origin: 'https://mythaithaibook.vercel.app' }, confirm: () => confirmed },
     fetch: async (_url, options) => {
       const body = JSON.parse(options.body);
@@ -305,6 +367,56 @@ test('appointment scan checks in without using Hot Stone until the customer conf
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(actions, ['inspect', 'scan', 'inspect', 'redeem', 'inspect']);
   assert.equal(h.states.get(2).hotStone.used, 1);
+});
+
+test('appointment check-in is shown only after the current customer is identified as a Gold member', async () => {
+  for (const isGoldMember of [true, false]) {
+    let request;
+    const h = harness('GoldAppointment.tsx', {
+      fetch: async (_url, options) => {
+        request = JSON.parse(options.body);
+        return { ok: true, json: async () => ({ isGoldMember }) };
+      },
+    });
+    const props = { bookingId: 'MTT-1', onChanged: async () => {} };
+    assert.equal(h.render(props), null);
+    h.effects[1]();
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.deepEqual(request, { bookingId: 'MTT-1', action: 'status' });
+    const tree = h.render(props);
+    assert.equal(Boolean(button(tree, 'Scan Gold card')), isGoldMember);
+    if (isGoldMember) assert.equal((renderToStaticMarkup(tree).match(/Gold card check-in/g) || []).length, 1);
+    if (!isGoldMember) assert.equal(tree, null);
+  }
+});
+
+test('a late membership lookup cannot update a closed appointment', async () => {
+  let resolve;
+  const h = harness('GoldAppointment.tsx', {
+    fetch: () => new Promise((done) => { resolve = done; }),
+  });
+  const props = { bookingId: 'MTT-1', onChanged: async () => {} };
+  h.render(props);
+  const cleanup = h.effects[1]();
+  cleanup();
+  resolve({ ok: true, json: async () => ({ isGoldMember: true }) });
+  await new Promise((done) => setImmediate(done));
+  assert.equal(h.render(props), null);
+});
+
+test('membership lookup failures show a retry instead of a Gold scanner', async () => {
+  const h = harness('GoldAppointment.tsx', {
+    fetch: async () => ({ ok: false, json: async () => ({ message: 'Unavailable' }) }),
+  });
+  const props = { bookingId: 'MTT-1', onChanged: async () => {} };
+  h.render(props);
+  h.effects[1]();
+  await new Promise((resolve) => setImmediate(resolve));
+  const tree = h.render(props);
+  assert.ok(find(tree, (item) => item.props?.role === 'alert'));
+  assert.equal(button(tree, 'Scan Gold card'), undefined);
+  button(tree, 'Retry').props.onClick();
+  assert.equal(h.states.get(7), 1);
 });
 
 test('camera scan stops camera tracks after a card is found or the scanner is closed', async () => {

@@ -7,7 +7,8 @@ import { BOOKING_TABLE_FIELDS, LATER_BOOKING_COLUMNS } from '../lib/booking-sche
 import { bookingTaxTreatment, HST_RATE, isCashPayment, preTaxSubtotal, taxOn } from '../lib/booking-tax.js';
 import { validateBookingNote } from '../lib/booking-note.js';
 import { applyBookingDiscount, bookingDiscount, bookingEditVersion, normalizeBookingTime, staffBooking, validateBookingEdit, zonedBookingInstant } from '../lib/booking-edit.js';
-import { priceGoldAppointment } from '../lib/gold-appointment.js';
+import { priceGoldAppointment, goldCoupleIndividualService, goldCouplePriceNote, savedGoldCouplePrice } from '../lib/gold-appointment.js';
+import { membershipDateAfterMonths } from '../lib/membership-dates.js';
 import { createPackageStore, historicalPackageVisit, readPackageUsage, packageReceiptDetails } from '../lib/packages.js';
 import { createBookingHistoryStore } from '../lib/booking-history.js';
 import { syncWixCalendarBatch } from '../lib/wix-calendar.js';
@@ -4642,6 +4643,7 @@ async function sendMembershipEmail(gmail, member, settings, businessProfile, eve
   const planFee = plan?.monthlyFee || 0;
   const discountPercent = plan?.discountPercent || 0;
   const businessName = businessProfile.businessName || 'MY THAI THAI';
+  const goldDatesRecorded = isValidMembershipDate(member.paidFrom || '') && isValidMembershipDate(member.paidThrough || '') && member.paidFrom <= member.paidThrough;
   const details = event === 'topup'
     ? `Your Platinum top-up payment has been recorded. Your prepaid-hour balance is now ${Number(member.hoursBalance || 0).toFixed(2)} hours.`
     : event === 'payment'
@@ -4651,8 +4653,8 @@ async function sendMembershipEmail(gmail, member, settings, businessProfile, eve
       : type === 'platinum'
         ? `Your Platinum company membership has been recorded for ${member.organization || 'your company'}${member.companyId ? ` (company ID ${member.companyId})` : ''}. Each confirmed $${settings.membershipPlans.platinum.topUpPrice} top-up adds ${settings.membershipPlans.platinum.includedHours} prepaid hours. Active benefits include ${settings.membershipPlans.platinum.discountPercent}% off services and $${settings.membershipPlans.platinum.hotStoneDiscount} off each Hot Stone add-on. The owner must confirm each top-up payment before hours are added.`
         : type === 'gold'
-          ? member.paidThrough
-            ? `Your Gold membership is active${member.paidFrom ? ` from ${member.paidFrom}` : ''} through ${member.paidThrough}. The plan is $${planFee.toFixed(2)} for ${plan.durationMonths} months and includes unlimited sessions at ${discountPercent}% off each while active, plus Standard rewards.`
+          ? goldDatesRecorded
+            ? `Your Gold membership is recorded from ${member.paidFrom} through ${member.paidThrough}. The plan is $${planFee.toFixed(2)} for ${plan.durationMonths} months and includes unlimited sessions at ${discountPercent}% off each while active, plus Standard rewards.`
             : `Your Gold program request has been recorded. There is no charge now. The standard plan is $${planFee.toFixed(2)} for ${plan.durationMonths} months and includes unlimited sessions at ${discountPercent}% off each while active, plus Standard rewards. Your Gold dates and activation will be managed by the clinic.`
           : `Your ${title} has been recorded. The monthly fee is $${planFee.toFixed(2)} and the benefit is ${discountPercent}% off services for up to ${settings.membershipPlans.silver.maxEmployees} employees at ${member.organization || 'your organization'}. Eligibility is active through ${member.paidThrough || 'only after an owner records payment'}.`;
   const isTopUp = event === 'topup';
@@ -4660,9 +4662,9 @@ async function sendMembershipEmail(gmail, member, settings, businessProfile, eve
   const intro = event === 'welcome' && type === 'platinum'
     ? `Your Platinum company request is recorded for ${member.organization || 'your company'}${member.companyId ? ` (employee/company ID ${member.companyId})` : ''}. The clinic will verify the company and confirm payment before activating hours and booking benefits.`
     : event === 'welcome' && type === 'gold'
-      ? member.paidThrough
-        ? `Your Gold membership is active${member.paidFrom ? ` from ${member.paidFrom}` : ''} through ${member.paidThrough}.`
-        : `Your Gold program request is recorded. No payment has been collected. The clinic will confirm the start and end dates and payment before activating your Gold benefits.`
+      ? goldDatesRecorded
+        ? `Your Gold membership is recorded from ${member.paidFrom} through ${member.paidThrough}. Benefits apply during those dates.`
+        : `Your Gold program request is recorded. The clinic will confirm the start and end dates and payment before activating your Gold benefits.`
     : details;
   const emailDetails = isTopUp
     ? [
@@ -7363,12 +7365,28 @@ export default async function handler(req, res) {
       const token = String(req.body?.token || '').trim();
       const bookingId = String(req.body?.bookingId || '').trim();
       const action = req.body?.action;
-      if (!/^[A-Za-z0-9_-]{43}$/.test(token) || !bookingId || bookingId.length > 100 ||
-          !['inspect', 'scan', 'redeem', 'record-refund'].includes(action)) {
+      if (!bookingId || bookingId.length > 100 ||
+          !['status', 'inspect', 'scan', 'redeem', 'record-refund'].includes(action) ||
+          (action !== 'status' && !/^[A-Za-z0-9_-]{43}$/.test(token))) {
         return res.status(400).json({ message: 'A valid Gold card and appointment are required.' });
       }
       const bigquery = getBigQueryClient();
       await ensureLoyaltyTables(bigquery);
+      if (action === 'status') {
+        const [membersResult, bookingsResult, allowedBranches] = await Promise.all([
+          bqLoyaltyValuesGet('LoyaltyMembers!A:L'), bqFetchBookingRows(bigquery),
+          getDashboardBranchNames(sheets, dashboardSession),
+        ]);
+        const booking = (bookingsResult.data.values || []).slice(1).find((row) => String(row[0]) === bookingId);
+        if (!booking) return res.status(404).json({ message: 'Appointment not found.' });
+        if (allowedBranches && !allowedBranches.has(String(booking[4] || '').trim().toLowerCase())) {
+          return res.status(403).json({ message: 'This booking is outside your assigned branch access.' });
+        }
+        const email = normalizeLoyaltyEmail(booking[3]);
+        const member = email && (membersResult.data.values || []).slice(1)
+          .find((row) => normalizeLoyaltyEmail(row[0]) === email);
+        return res.status(200).json({ isGoldMember: Boolean(member && String(member[5] || '').trim().toLowerCase() === 'gold') });
+      }
       const [cardsResult, membersResult, ledgerResult, bookingsResult, settings, allowedBranches] = await Promise.all([
         bqLoyaltyValuesGet('LoyaltyGoldCards!A:F'), bqLoyaltyValuesGet('LoyaltyMembers!A:L'),
         bqLoyaltyValuesGet('LoyaltyLedger!A:J'), bqFetchBookingRows(bigquery),
@@ -7498,9 +7516,20 @@ export default async function handler(req, res) {
       if (redeem && /package/i.test(String(booking[5] || ''))) {
         return res.status(409).json({ message: 'A free Hot Stone add-on cannot be added to a package appointment.' });
       }
+      let coupleIndividualPrice;
+      let couplePriceNote;
+      if (/\bcouple\b/i.test(baseName)) {
+        coupleIndividualPrice = savedGoldCouplePrice(booking[25], baseName);
+        if (coupleIndividualPrice === null) {
+          const individualService = goldCoupleIndividualService(baseService, services);
+          if (!individualService) return res.status(409).json({ message: 'The individual service price for this couple appointment is unavailable. Reconcile this appointment manually.' });
+          coupleIndividualPrice = Number(individualService.price);
+          couplePriceNote = goldCouplePriceNote(baseName, coupleIndividualPrice);
+        }
+      }
       const pricing = priceGoldAppointment(booking, {
         discountPercent: Number(settings.membershipPlans.gold.discountPercent), hotStone,
-        redeemHotStone: redeem, previouslyRedeemed: alreadyRedeemed,
+        redeemHotStone: redeem, previouslyRedeemed: alreadyRedeemed, coupleIndividualPrice,
       });
       const now = scanInstant.toISOString();
       const checkedInAt = booking[29] || now;
@@ -7512,7 +7541,7 @@ export default async function handler(req, res) {
         allowance: settings.membershipPlans.gold.freeHotStonePerMonth,
         serviceName: pricing.serviceName, total: pricing.total, discountPercent: pricing.discountPercent,
         discountAmount: pricing.membershipDiscountAmount,
-        statusNotes: `${booking[25] || ''}${booking[25] ? '\n' : ''}${audit}`,
+        statusNotes: [booking[25], couplePriceNote, audit].filter(Boolean).join('\n'),
         transactionId: crypto.randomUUID(),
       };
       const expected = BOOKING_TABLE_FIELDS.map((field, index) => {
@@ -7563,11 +7592,13 @@ export default async function handler(req, res) {
       const staffAccess = ['owner', 'branch_manager', 'branch_receptionist'].includes(dashboardSession?.role);
       const canManageRewards = dashboardSession?.role === 'owner';
       if (status === 'unassigned' || (status === 'lost' && !staffAccess)) {
+        const goldPlan = status === 'unassigned' && staffAccess ? (await getPublicLoyaltySettings()).membershipPlans.gold : null;
         return res.status(200).json({
           access: staffAccess ? 'staff' : 'public',
           card: { cardId: card[0], status },
           canManageRewards,
           canMarkLost: canManageRewards,
+          ...(goldPlan ? { goldPlan } : {}),
         });
       }
       const email = normalizeLoyaltyEmail(card[4]);
@@ -7737,6 +7768,10 @@ export default async function handler(req, res) {
       }
       const settings = await getLoyaltySettings();
       if (!settings.enabled) return res.status(409).json({ message: 'The loyalty program is currently paused.' });
+      if (membershipType === 'gold' && (paidFrom || paidThrough) &&
+          (!paidFrom || paidThrough !== membershipDateAfterMonths(paidFrom, Number(settings.membershipPlans.gold.durationMonths)))) {
+        return res.status(409).json({ message: 'Gold dates must match the configured plan duration. Refresh and try again.' });
+      }
       await ensureLoyaltyTables();
       const goldCardRows = membershipType === 'gold'
         ? (await bqLoyaltyValuesGet('LoyaltyGoldCards!A:F')).data.values || []
@@ -8156,6 +8191,9 @@ export default async function handler(req, res) {
           ? String(row[5] || '').toLowerCase() === 'silver' && String(row[6] || '').trim().toLowerCase() === organization.toLowerCase()
           : normalizeLoyaltyEmail(row[0]) === email && String(row[5] || '').toLowerCase() === 'gold');
       if (!matches.length) return res.status(404).json({ message: 'No matching Gold member or Silver corporate account was found.' });
+      if (!organization && paidThrough !== membershipDateAfterMonths(paidFrom, Number(settings.membershipPlans.gold.durationMonths))) {
+        return res.status(409).json({ message: 'Gold dates must match the configured plan duration. Refresh and try again.' });
+      }
       if (organization && matches.length > settings.membershipPlans.silver.maxEmployees) {
         return res.status(409).json({ message: 'The corporate account exceeds the configured employee limit; adjust the roster before recording payment.' });
       }
@@ -11314,14 +11352,14 @@ export default async function handler(req, res) {
     if (!Object.hasOwn(paymentOptions, payload.paymentOption) || (!paymentOptions[payload.paymentOption] && !(payload.paymentOption === 'clinic' && dashboardSession))) {
       return res.status(400).json({ message: 'This payment option is not available at the selected branch. Review the payment choices again.' });
     }
-    const subtotal = Number(payload.subtotalAmount);
+    let subtotal = Number(payload.subtotalAmount);
     const taxRate = Number(payload.taxRate);
     if (!Number.isFinite(subtotal) || subtotal <= 0 || subtotal > 100000 || !Number.isFinite(taxRate) || taxRate < 0 || taxRate > 1) {
       return res.status(400).json({ message: 'The service subtotal and tax rate are invalid.' });
     }
     const loyaltySettings = await getLoyaltySettings();
     const memberBenefit = loyaltySettings.enabled ? await getMemberBenefit(sheets, payload.email, loyaltySettings, payload.date) : null;
-    const serviceSubtotal = payload.serviceSubtotalAmount === undefined ? null : Number(payload.serviceSubtotalAmount);
+    let serviceSubtotal = payload.serviceSubtotalAmount === undefined ? null : Number(payload.serviceSubtotalAmount);
     const hotStoneSubtotal = payload.hotStoneSubtotalAmount === undefined ? null : Number(payload.hotStoneSubtotalAmount);
     const platinumSurcharge = payload.platinumSurchargeAmount === undefined ? null : Number(payload.platinumSurchargeAmount);
     const hasPriceBreakdown = serviceSubtotal !== null || hotStoneSubtotal !== null || platinumSurcharge !== null;
@@ -11333,11 +11371,30 @@ export default async function handler(req, res) {
     )) {
       return res.status(400).json({ message: 'The service and add-on price breakdown is invalid.' });
     }
+    const isCoupleService = /couple/i.test(payload.serviceName || '');
+    let coupleIndividualPrice;
+    if (memberBenefit?.type === 'gold' && isCoupleService) {
+      const individualService = goldCoupleIndividualService(matchedService, serviceCatalogue);
+      if (!individualService) return res.status(409).json({ message: 'The individual service price for this couple appointment is unavailable. Please contact the clinic.' });
+      if (Math.abs(taxRate - Number(matchedService.taxRate)) > 0.00001) {
+        return res.status(409).json({ message: 'The service tax rate changed. Please review the booking again.' });
+      }
+      if (!hasPriceBreakdown && /hot stone add-?on/i.test(String(payload.serviceName || ''))) {
+        return res.status(400).json({ message: 'The service and add-on price breakdown is required for a Gold couple appointment.' });
+      }
+      coupleIndividualPrice = Number(individualService.price);
+      const coupleSubtotal = Math.round(coupleIndividualPrice * 2 * 100) / 100;
+      if (hasPriceBreakdown && Math.abs(serviceSubtotal - coupleSubtotal) > 0.001) {
+        return res.status(409).json({ message: 'The individual service price changed. Please review the booking again.' });
+      }
+      if (!hasPriceBreakdown) subtotal = coupleSubtotal;
+      else serviceSubtotal = coupleSubtotal;
+    }
     const isHotStoneAddon = String(payload.serviceName || '').toLowerCase().includes('hot stone add-on');
     let discountAmount;
     let discountBase = subtotal;
     if (hasPriceBreakdown) {
-      const serviceDiscount = Math.round(serviceSubtotal * (memberBenefit?.discountPercent || 0)) / 100;
+      const serviceDiscount = Math.round((coupleIndividualPrice ?? serviceSubtotal) * (memberBenefit?.discountPercent || 0)) / 100;
       const hotStoneDiscount = hotStoneSubtotal > 0
         ? memberBenefit?.type === 'gold' && memberBenefit.freeHotStoneAvailable
           ? hotStoneSubtotal
@@ -11352,7 +11409,7 @@ export default async function handler(req, res) {
         ? subtotal
         : isHotStoneAddon && memberBenefit?.type === 'platinum'
           ? Math.min(subtotal, Number(memberBenefit.hotStoneDiscount) || 0)
-          : Math.round(subtotal * (memberBenefit?.discountPercent || 0)) / 100;
+          : Math.round((coupleIndividualPrice ?? subtotal) * (memberBenefit?.discountPercent || 0)) / 100;
     }
     const discountPercent = discountBase > 0 ? discountAmount * 100 / discountBase : 0;
     if (payload.expectedDiscountPercent !== undefined && Number(payload.expectedDiscountPercent) !== discountPercent) {
@@ -11387,7 +11444,6 @@ export default async function handler(req, res) {
         return res.status(400).json({ message: error.message });
       }
     }
-    const isCoupleService = /couple/i.test(payload.serviceName || '');
     const requestedTherapist1 = payload.therapistName || 'Any Available';
     const requestedTherapist2 = isCoupleService ? (payload.therapistName2 || 'Any Available') : '';
     if (isCoupleService && requestedTherapist1 !== 'Any Available' && requestedTherapist1 === requestedTherapist2) {
@@ -11557,7 +11613,7 @@ export default async function handler(req, res) {
       memberBenefit?.type || '',
       discountPercent,
       payload.membershipDiscountAmount,
-      '', '',
+      '', coupleIndividualPrice ? goldCouplePriceNote(matchedService.name, coupleIndividualPrice) : '',
       0, '',
       view === 'manual-booking' ? payload.bookingNote : '',
     ];

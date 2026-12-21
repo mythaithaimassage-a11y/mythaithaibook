@@ -7,7 +7,8 @@ import vm from 'node:vm';
 import { BOOKING_TABLE_FIELDS } from '../lib/booking-schema.js';
 import { normalizeBookingTime, staffBooking } from '../lib/booking-edit.js';
 import { bookingTaxTreatment, isCashPayment, HST_RATE } from '../lib/booking-tax.js';
-import { priceGoldAppointment } from '../lib/gold-appointment.js';
+import { priceGoldAppointment, goldCoupleIndividualService, goldCouplePriceNote, savedGoldCouplePrice } from '../lib/gold-appointment.js';
+import { membershipDateAfterMonths } from '../lib/membership-dates.js';
 
 const cardToken = 'A'.repeat(43);
 const hotStone = { name: 'Hot Stone Add-On', price: 15, active: true };
@@ -24,9 +25,64 @@ const pricing = (booking, options = {}) => priceGoldAppointment(booking, {
   discountPercent: 10, hotStone, redeemHotStone: false, previouslyRedeemed: false, ...options,
 });
 
+test('Gold membership dates follow the configured number of calendar months', () => {
+  assert.equal(membershipDateAfterMonths('2026-12-21', 6), '2027-06-20');
+  assert.equal(membershipDateAfterMonths('2024-01-31', 1), '2024-02-28');
+  assert.equal(membershipDateAfterMonths('2025-01-31', 1), '2025-02-27');
+  assert.equal(membershipDateAfterMonths('2026-02-30', 6), '');
+  assert.equal(membershipDateAfterMonths('2026-12-21', 0), '');
+});
+
+test('Gold enrollment rejects incomplete and stale plan dates before saving', async () => {
+  const source = readFileSync(new URL('../api/booking.js', import.meta.url), 'utf8');
+  const start = source.indexOf("      const email = normalizeLoyaltyEmail(req.body?.email);", source.indexOf("    if (req.method === 'POST' && view === 'loyalty-member')"));
+  const end = source.indexOf('      await ensureLoyaltyTables();', start);
+  assert.ok(start > 0 && end > start);
+  const execute = vm.runInNewContext(`(async (req, res) => { ${source.slice(start, end)} return 200; })`, {
+    normalizeLoyaltyEmail: (value) => String(value || '').trim().toLowerCase(),
+    isValidMembershipDate: (value) => /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value,
+    membershipDateAfterMonths,
+    getLoyaltySettings: async () => ({ enabled: true, membershipPlans: { gold: { durationMonths: 6 } } }),
+  });
+  const res = { status(code) { return { json() { return code; } }; } };
+  const base = { email: 'member@example.com', name: 'Member', membershipType: 'gold' };
+  const call = (extra) => execute({ body: { ...base, ...extra } }, res);
+  assert.equal(await call({}), 200);
+  assert.equal(await call({ paidFrom: '2026-12-21', paidThrough: '2027-06-20' }), 200);
+  assert.equal(await call({ paidThrough: '2027-06-20' }), 409);
+  assert.equal(await call({ paidFrom: '2026-12-21', paidThrough: '2027-02-20' }), 409);
+});
+
+test('Gold payment rejects an end date that does not match the current plan duration', async () => {
+  const source = readFileSync(new URL('../api/booking.js', import.meta.url), 'utf8');
+  const start = source.indexOf("      const email = normalizeLoyaltyEmail(req.body?.email);", source.indexOf("    if (req.method === 'POST' && view === 'loyalty-payment')"));
+  const end = source.indexOf('      if (organization && matches.length', start);
+  assert.ok(start > 0 && end > start);
+  const member = ['member@example.com', 'Member', '', '', '', 'gold'];
+  const execute = vm.runInNewContext(`(async (req, res) => { ${source.slice(start, end)} return 200; })`, {
+    normalizeLoyaltyEmail: (value) => String(value || '').trim().toLowerCase(),
+    isValidMembershipDate: (value) => /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value,
+    membershipDateAfterMonths, getLoyaltySettings: async () => ({ membershipPlans: { gold: { durationMonths: 6 } } }),
+    bqLoyaltyValuesGet: async () => ({ data: { values: [['header'], member] } }),
+  });
+  const res = { status(code) { return { json() { return code; } }; } };
+  assert.equal(await execute({ body: { email: 'member@example.com', paidFrom: '2026-12-21', paidThrough: '2027-06-20' } }, res), 200);
+  assert.equal(await execute({ body: { email: 'member@example.com', paidFrom: '2026-12-21', paidThrough: '2027-02-20' } }, res), 409);
+});
+
 test('Gold appointment scanning requires a staff session', async () => {
   const { default: handler } = await import('../api/booking.js');
   const req = Readable.from([Buffer.from(JSON.stringify({ token: cardToken, bookingId: 'MTT-1', action: 'inspect' }))]);
+  Object.assign(req, { method: 'POST', query: { view: 'gold-appointment' },
+    headers: { host: 'test.example', origin: 'https://test.example', 'content-type': 'application/json' } });
+  const res = { setHeader() {}, status(code) { this.code = code; return this; }, json(data) { this.data = data; return this; } };
+  await handler(req, res);
+  assert.equal(res.code, 401);
+});
+
+test('Gold membership lookup requires a staff session', async () => {
+  const { default: handler } = await import('../api/booking.js');
+  const req = Readable.from([Buffer.from(JSON.stringify({ bookingId: 'MTT-1', action: 'status' }))]);
   Object.assign(req, { method: 'POST', query: { view: 'gold-appointment' },
     headers: { host: 'test.example', origin: 'https://test.example', 'content-type': 'application/json' } });
   const res = { setHeader() {}, status(code) { this.code = code; return this; }, json(data) { this.data = data; return this; } };
@@ -76,6 +132,93 @@ test('a confirmed free Hot Stone can be added to an existing booking', () => {
   assert.equal(result.refundDue, 11.3);
 });
 
+test('Gold couple pricing applies the discount to one individual service only', () => {
+  const booking = row();
+  Object.assign(booking, { 5: 'Massage - Couple (60 min)', 10: 0, 11: 209.05 });
+  const result = pricing(booking, { coupleIndividualPrice: 95 });
+  assert.equal(result.membershipDiscountAmount, 9.5);
+  assert.equal(result.total, 203.97);
+  Object.assign(booking, { 11: result.total, 21: result.membershipType, 22: result.discountPercent, 23: result.membershipDiscountAmount });
+  assert.deepEqual(pricing(booking, { coupleIndividualPrice: 95 }), result);
+  const free = pricing(row().map((value, i) => i === 5 ? 'Massage - Couple (60 min)' : value), { coupleIndividualPrice: 95, discountPercent: 100 });
+  assert.equal(free.total, 107.35, 'The second guest still pays the full individual price');
+  const withStone = row();
+  Object.assign(withStone, { 5: 'Massage - Couple (60 min) + Hot Stone Add-On', 10: 0, 11: 226 });
+  const confirmed = pricing(withStone, { coupleIndividualPrice: 95, redeemHotStone: true });
+  assert.equal(confirmed.membershipDiscountAmount, 24.5);
+  assert.equal(confirmed.total, 203.97, 'Only the single selected add-on is free');
+  assert.throws(() => pricing(booking), /individual service price/);
+});
+
+test('a couple service must have one matching active individual service', () => {
+  const couple = { name: 'Thai Massage - Couple (60 min)', duration: 60, taxRate: 0.13 };
+  const individual = { name: 'Thai Massage (60 min)', duration: 60, taxRate: 0.13, price: 95, active: true };
+  assert.equal(goldCoupleIndividualService(couple, [individual]), individual);
+  for (const services of [[], [{ ...individual, active: false }], [{ ...individual, duration: 90 }], [{ ...individual, taxRate: 0 }], [individual, { ...individual }]]) {
+    assert.equal(goldCoupleIndividualService(couple, services), null);
+  }
+});
+
+test('saved couple prices remain stable and malformed pricing is rejected', () => {
+  const note = goldCouplePriceNote('Couple Massage', 95);
+  assert.equal(savedGoldCouplePrice(note, 'Couple Massage'), 95);
+  assert.equal(savedGoldCouplePrice(note, 'Other Couple'), null);
+  assert.throws(() => savedGoldCouplePrice('Gold couple pricing: invalid', 'Couple Massage'), /invalid/);
+});
+
+test('new Gold couple bookings price two individual services but discount only the member', async () => {
+  const source = readFileSync(new URL('../api/booking.js', import.meta.url), 'utf8');
+  const start = source.indexOf('    const loyaltySettings = await getLoyaltySettings();', source.indexOf('    let payload = req.body;'));
+  const end = source.indexOf('    const historyCollectionEnabled', start);
+  assert.ok(start > 0 && end > start);
+  const couple = { name: 'Massage - Couple (60 min)', duration: 60, taxRate: 0.13, price: 185, active: true };
+  const individual = { name: 'Massage (60 min)', duration: 60, taxRate: 0.13, price: 95, active: true };
+  const run = async (payload, benefit, services = [individual, couple]) => {
+    const execute = vm.runInNewContext(`(async (payload, res) => {
+      let subtotal = Number(payload.subtotalAmount);
+      const taxRate = Number(payload.taxRate);
+      ${source.slice(start, end)}
+      return { payload, coupleIndividualPrice };
+    })`, {
+      getLoyaltySettings: async () => ({ enabled: true }),
+      getMemberBenefit: async () => benefit,
+      goldCoupleIndividualService, matchedService: couple, serviceCatalogue: services,
+      sheets: {}, BOOKING_DEPOSIT_AMOUNT: 20,
+    });
+    const res = { status(code) { this.code = code; return this; }, json(data) { return { code: this.code, data }; } };
+    return execute({ serviceName: couple.name, email: 'member@example.com', date: '2026-12-20', taxRate: 0.13, paymentOption: 'clinic', ...payload }, res);
+  };
+  const gold = { type: 'gold', discountPercent: 10 };
+  const publicBooking = await run({ subtotalAmount: 190, serviceSubtotalAmount: 190, hotStoneSubtotalAmount: 0, platinumSurchargeAmount: 0, expectedDiscountPercent: 5 }, gold);
+  assert.equal(publicBooking.payload.membershipDiscountAmount, '9.50');
+  assert.equal(publicBooking.payload.totalAmount, '203.97');
+  const manual = await run({ subtotalAmount: 185 }, gold);
+  assert.equal(manual.payload.totalAmount, '203.97');
+  const regular = await run({ subtotalAmount: 185 }, null);
+  assert.equal(regular.payload.totalAmount, '209.05');
+  assert.equal((await run({ subtotalAmount: 185, serviceSubtotalAmount: 185, hotStoneSubtotalAmount: 0, platinumSurchargeAmount: 0 }, gold)).code, 409);
+  assert.equal((await run({ subtotalAmount: 185 }, gold, [couple])).code, 409);
+});
+
+test('booking summary quotes one Gold discount and one full individual price', () => {
+  const source = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  const start = source.indexOf('  const goldCoupleService =');
+  const end = source.indexOf('  const goldCardEarnsPoints =', start);
+  assert.ok(start > 0 && end > start);
+  const couple = { name: 'Massage - Couple (60 min)', duration: 60, taxRate: 0.13, price: 185 };
+  const individual = { name: 'Massage (60 min)', duration: 60, taxRate: 0.13, price: 95 };
+  const calculate = (membershipBenefit, services) => vm.runInNewContext(`(() => { ${source.slice(start, end)} return { financials, goldCouplePriceMissing }; })()`, {
+    membershipBenefit, isCoupleService: true, bookingData: { service: couple, hotStoneAddOn: false },
+    services, goldCoupleIndividualService, hotStoneAddOnService: null, paymentSkipped: true, BOOKING_DEPOSIT_AMOUNT: 20,
+  });
+  const gold = calculate({ membershipType: 'gold', discountPercent: 10 }, [couple, individual]);
+  assert.equal(gold.financials.base, 190);
+  assert.equal(gold.financials.discountAmount, 9.5);
+  assert.equal(gold.financials.total.toFixed(2), '203.97');
+  assert.equal(calculate(null, [couple, individual]).financials.base, 185);
+  assert.equal(calculate({ membershipType: 'gold', discountPercent: 10 }, [couple]).goldCouplePriceMissing, true);
+});
+
 test('unreliable or protected pricing is rejected rather than silently reconciled', () => {
   for (const change of [{ 11: 0 }, { 21: 'platinum' }, { 27: '{"source":"booking-edit"}' }, { 26: 10 }]) {
     const booking = row();
@@ -97,6 +240,7 @@ function endpointHarness() {
   const members = [['header'], ['member@example.com', 'Customer', '', '', '', 'gold', '', '2099-12-31', '', '', '', '2020-01-01']];
   const ledger = [['header']];
   const bookings = [['Booking ID'], booking];
+  const services = [hotStone, { name: 'Massage', taxRate: 0.13 }];
   const queries = [];
   const calendar = { calls: [], fail: false };
   calendar.events = {
@@ -131,8 +275,8 @@ function endpointHarness() {
       entry[1] === email && entry[7].slice(0, 7) === month).length,
     isMembershipActive: (member, date) => Boolean(member[11] && member[11] <= date && member[7] >= date),
     staffBooking, normalizeBookingTime, bookingTaxTreatment, isCashPayment, HST_RATE,
-    getServices: async () => [hotStone, { name: 'Massage', taxRate: 0.13 }], readPackageUsage: () => false,
-    historicalPackageVisit: () => false, priceGoldAppointment, BOOKING_TABLE_FIELDS,
+    getServices: async () => services, readPackageUsage: () => false,
+    historicalPackageVisit: () => false, priceGoldAppointment, goldCoupleIndividualService, goldCouplePriceNote, savedGoldCouplePrice, BOOKING_TABLE_FIELDS,
     loyaltyTableRef: (name) => `\`${name}\``, bookingsTableRef: () => '`bookings`',
     crypto: { randomUUID }, CALENDAR_TIME_ZONE: 'America/Toronto', PRIMARY_CALENDAR_ID: 'calendar',
     dashboardSession: { role: 'branch_manager', name: 'Staff', email: 'staff@example.com' },
@@ -144,8 +288,43 @@ function endpointHarness() {
     await run(req, res);
     return res;
   };
-  return { booking, cards, members, ledger, queries, calendar, call };
+  return { booking, cards, members, ledger, queries, calendar, services, call };
 }
+
+test('scanning an existing couple booking reprices one member and retains that price on subsequent scans', async () => {
+  const h = endpointHarness();
+  Object.assign(h.booking, { 5: 'Massage - Couple (60 min)', 10: 209.05, 11: 209.05 });
+  h.services.push(
+    { name: 'Massage - Couple (60 min)', duration: 60, taxRate: 0.13, price: 185, active: true },
+    { name: 'Massage (60 min)', duration: 60, taxRate: 0.13, price: 95, active: true },
+  );
+  const first = await h.call('scan');
+  assert.equal(first.code, 200);
+  assert.equal(first.data.booking.total, 203.97);
+  assert.equal(first.data.booking.membershipDiscountAmount, 9.5);
+  assert.equal(first.data.refundDue, 5.08);
+  h.services.at(-1).price = 110;
+  const second = await h.call('scan');
+  assert.equal(second.data.booking.total, 203.97);
+  assert.equal((h.booking[25].match(/Gold couple pricing:/g) || []).length, 1);
+});
+
+test('membership lookup uses the current member record and enforces booking branch access', async () => {
+  const h = endpointHarness();
+  h.booking[21] = '';
+  assert.equal((await h.call('status', { token: '' })).data.isGoldMember, true);
+  h.members[1][5] = 'regular';
+  h.booking[21] = 'gold';
+  assert.equal((await h.call('status')).data.isGoldMember, false);
+  h.members[1][5] = 'gold';
+  h.booking[3] = '';
+  assert.equal((await h.call('status')).data.isGoldMember, false);
+  h.booking[3] = ' MEMBER@example.com ';
+  assert.equal((await h.call('status')).data.isGoldMember, true);
+  h.booking[4] = 'Another branch';
+  assert.equal((await h.call('status')).code, 403);
+  assert.equal((await h.call('status', { bookingId: 'missing' })).code, 404);
+});
 
 test('scanning checks in and applies Gold; confirmed Hot Stone is recorded only once', async () => {
   const h = endpointHarness();

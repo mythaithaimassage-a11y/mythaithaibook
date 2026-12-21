@@ -33,6 +33,8 @@ export default function GoldAppointment({ bookingId, onChanged }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState<string | TranslationMessage>('');
+  const [membershipStatus, setMembershipStatus] = useState<'loading' | 'gold' | 'other' | 'error'>('loading');
+  const [statusAttempt, setStatusAttempt] = useState(0);
   const controller = useRef(new AbortController());
   const busyRef = useRef(false);
 
@@ -41,6 +43,25 @@ export default function GoldAppointment({ bookingId, onChanged }: {
     controller.current = requestController;
     return () => requestController.abort();
   }, []);
+
+  useEffect(() => {
+    const requestController = new AbortController();
+    setMembershipStatus('loading');
+    fetch('/api/booking?view=gold-appointment', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ bookingId, action: 'status' }),
+      signal: requestController.signal,
+      cache: 'no-store',
+    }).then(async (response) => {
+      const data = await response.json();
+      if (!response.ok || typeof data.isGoldMember !== 'boolean') throw new Error('Unable to check Gold membership.');
+      if (!requestController.signal.aborted) setMembershipStatus(data.isGoldMember ? 'gold' : 'other');
+    }).catch(() => {
+      if (!requestController.signal.aborted) setMembershipStatus('error');
+    });
+    return () => requestController.abort();
+  }, [bookingId, statusAttempt]);
 
   async function request(cardToken: string, action: 'inspect' | 'scan' | 'redeem' | 'record-refund'): Promise<Result> {
     const response = await fetch('/api/booking?view=gold-appointment', {
@@ -133,6 +154,12 @@ export default function GoldAppointment({ bookingId, onChanged }: {
   const lastVisit = details?.visits.find((visit) => visit.id !== bookingId && (visit.checkedInAt || visit.status === 'Completed'));
   const refundDue = details ? Math.max(0, Math.round(((details.booking.paidAmount || 0) - (details.booking.total || 0)) * 100) / 100) : 0;
   const balanceDue = details ? Math.max(0, Math.round(((details.booking.total || 0) - (details.booking.paidAmount || 0)) * 100) / 100) : 0;
+  if (membershipStatus === 'loading' || membershipStatus === 'other') return null;
+  if (membershipStatus === 'error') return (
+    <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-800">
+      {tr('Unable to check Gold membership.')} <button type="button" className="font-bold underline" onClick={() => setStatusAttempt((attempt) => attempt + 1)}>{tr('Retry')}</button>
+    </div>
+  );
   return (
     <section className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
