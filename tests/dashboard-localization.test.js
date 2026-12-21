@@ -1054,6 +1054,50 @@ test('localized appointment details include notes, payments and receipt controls
   assert.match(html, /client@example\.com/);
 });
 
+test('appointment controls retain distinct React identities across dialog updates', () => {
+  let index = 0;
+  const values = {
+    activeTab: 'calendar', hasLoadedBusinessProfile: true,
+    selectedCalendarEvent: { id: 'event-1', booking: { ...booking }, localTime: booking.time },
+  };
+  const interactionLoad = createTsLoader({
+    react: {
+      ...React,
+      useState(initial) {
+        const name = states[index++];
+        if (!Object.prototype.hasOwnProperty.call(values, name)) values[name] = typeof initial === 'function' ? initial() : initial;
+        return [values[name], (value) => { values[name] = typeof value === 'function' ? value(values[name]) : value; }];
+      },
+      useEffect() {}, useMemo(compute) { return compute(); }, useRef(current) { return { current }; },
+    },
+    'react-dom': { ...ReactDOM, createPortal: (node) => node },
+    './useTherapistAvailability': { __esModule: true, default: () => ({ therapistIds: new Set(), loading: false, error: '' }) },
+    './localization': { useTranslation: () => ({ translate: createTranslator('en'), locale: 'en-CA', formatTime: (value) => value }), message, createTranslator },
+  });
+  const { AdminPortal: InteractivePortal } = interactionLoad(appPath, '\nexport { AdminPortal };\n');
+  const findControls = (node) => {
+    if (!node || typeof node !== 'object') return undefined;
+    if (Array.isArray(node)) {
+      if (node.some((child) => child?.type?.name === 'GoldAppointment') && node.some((child) => child?.type?.name === 'BookingNote')) return node;
+      return node.map(findControls).find(Boolean);
+    }
+    return findControls(node.props?.children);
+  };
+  const identities = () => {
+    index = 0;
+    const siblings = findControls(InteractivePortal({ ...props, lang: 'en' }));
+    assert.ok(siblings, 'Gold check-in and booking note share the appointment dialog');
+    const keys = siblings.filter((item) => item?.key != null).map((item) => item.key);
+    assert.equal(new Set(keys).size, keys.length, 'Appointment controls must not reuse sibling keys');
+    return siblings.filter((item) => ['GoldAppointment', 'BookingNote'].includes(item?.type?.name)).map((item) => item.key);
+  };
+  const initial = identities();
+  values.selectedCalendarEvent = { ...values.selectedCalendarEvent, booking: { ...booking, paidAmount: 25, checkedInAt: '2026-10-10T15:00:00Z' } };
+  assert.deepEqual(identities(), initial, 'Payment and check-in updates retain the controls');
+  values.selectedCalendarEvent = { ...values.selectedCalendarEvent, booking: { ...booking, id: 'MTT-THAI-2' } };
+  assert.notDeepEqual(identities(), initial, 'Opening a different booking resets its controls');
+});
+
 test('a fully discounted appointment can issue a receipt without discount entry controls', () => {
   const discounted = { ...booking, total: 0, paidAmount: 0, manualBookingDiscount: 95, autoLinked: true };
   const html = render('calendar', 'en', { selectedCalendarEvent: { id: 'free-event', booking: discounted, localTime: '11:00 AM' } });

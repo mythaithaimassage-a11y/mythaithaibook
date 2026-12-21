@@ -10815,7 +10815,7 @@ function AdminPortal({
                       <p className="mt-2 text-xs text-slate-500">{tr("Tax:")} {tr(bookingTaxTreatment(booking.serviceName, booking.paymentOption).label)}</p>
                     </div>
                     {booking.id && ['owner', 'branch_manager', 'branch_receptionist'].includes(dashboardUser.role) && (
-                      <GoldAppointment key={booking.id} bookingId={booking.id} onChanged={async (updated) => {
+                      <GoldAppointment key={`gold-appointment-${booking.id}`} bookingId={booking.id} onChanged={async (updated) => {
                         setSelectedCalendarEvent((current) => current?.booking?.id === booking.id ? { ...current, booking: { ...current.booking, ...updated } } : current);
                         setBookings((current) => current.map((item) => item.id === booking.id ? { ...item, ...updated } : item));
                         await Promise.all([loadCalendar(), loadBookingsFromBackend()]);
@@ -10823,7 +10823,7 @@ function AdminPortal({
                     )}
                     {booking.id && (
                       <AppointmentCheckIn
-                        key={`${booking.id}-${booking.checkedInAt || ''}`}
+                        key={`appointment-check-in-${booking.id}-${booking.checkedInAt || ''}`}
                         bookingId={booking.id}
                         checkedInAt={booking.checkedInAt || ''}
                         checkedInBy={booking.checkedInBy || ''}
@@ -10896,7 +10896,7 @@ function AdminPortal({
                       </div>
                     )}
                     {booking.id && (
-                      <BookingNote key={booking.id} bookingId={booking.id} initialNote={booking.bookingNote || selectedCalendarEvent.booking?.bookingNote || ''} onSaved={async (note) => {
+                      <BookingNote key={`booking-note-${booking.id}`} bookingId={booking.id} initialNote={booking.bookingNote || selectedCalendarEvent.booking?.bookingNote || ''} onSaved={async (note) => {
                         setSelectedCalendarEvent((current) => current ? { ...current, booking: { ...current.booking, bookingNote: note } } : current);
                         setIssuedReceipt((current) => current ? { ...current, booking: { ...current.booking, bookingNote: note } } : current);
                         setBookings((current) => current.map((item) => item.id === booking.id ? { ...item, bookingNote: note } : item));
