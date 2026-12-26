@@ -5255,9 +5255,10 @@ function AdminPortal({
   const [campaignGoal, setCampaignGoal] = useState('');
   const [campaignChatInput, setCampaignChatInput] = useState('');
   const [campaignConversation, setCampaignConversation] = useState([
-    { role: 'assistant', text: 'Describe a group, or choose “All active opted-in subscribers” to include everyone. Birthday, booking history, branch, weekday, and recent-booking filters are available.' },
+    { role: 'assistant', text: 'Describe a group, or use the select-all button. Birthday, booking history, branch, weekday, and recent-booking filters are available.' },
   ]);
   const [campaignAudience, setCampaignAudience] = useState(null);
+  const [campaignIncludeNonOptedIn, setCampaignIncludeNonOptedIn] = useState(false);
   const [campaignAudienceMode, setCampaignAudienceMode] = useState('assistant');
   const [campaignAudienceOptions, setCampaignAudienceOptions] = useState(null);
   const [campaignManualFilters, setCampaignManualFilters] = useState({
@@ -6977,7 +6978,7 @@ function AdminPortal({
 
   const describeManualFilters = (filters, options) => {
     const parts = [
-      filters.allOptedIn ? 'all active opted-in subscribers' : '',
+      filters.allOptedIn ? (campaignIncludeNonOptedIn ? 'all eligible customers' : 'all active opted-in subscribers') : '',
       filters.membershipType ? `${filters.membershipType} members` : '',
       filters.branch,
       filters.service,
@@ -7000,14 +7001,16 @@ function AdminPortal({
       const response = await fetch('/api/booking?view=campaign-audience', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode: 'manual', filters }),
+        body: JSON.stringify({ mode: 'manual', filters, includeNonOptedIn: campaignIncludeNonOptedIn }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || `Server returned status ${response.status}`);
       setCampaignAudience({ query: '', mode: 'manual', filters, ...data });
       setCampaignConversation((current) => [...current, {
         role: 'assistant',
-        text: message("{value0} I found {value1} matching {value2} from {value3} active opted-in subscribers.{value4}", { value0: data.description, value1: data.count, value2: data.count === 1 ? message("person") : message("people"), value3: data.subscriberCount, value4: data.sendReady ? '' : message(" {value0}", { value0: data.sendBlockReason }) }),
+        text: data.includeNonOptedIn
+          ? message("{value0} I found {value1} matching customers, including {value2} without an opt-in.{value3}", { value0: data.description, value1: data.count, value2: data.count - data.matchedOptedInCount, value3: data.sendReady ? '' : message(" {value0}", { value0: data.sendBlockReason }) })
+          : message("{value0} I found {value1} matching {value2} from {value3} active opted-in subscribers.{value4}", { value0: data.description, value1: data.count, value2: data.count === 1 ? message("person") : message("people"), value3: data.subscriberCount, value4: data.sendReady ? '' : message(" {value0}", { value0: data.sendBlockReason }) }),
       }]);
     } catch (error) {
       setCampaignAudience(null);
@@ -7033,16 +7036,18 @@ function AdminPortal({
       const response = await fetch('/api/booking?view=campaign-audience', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query: cleanQuery, mode: 'assistant' }),
+        body: JSON.stringify({ query: cleanQuery, mode: 'assistant', includeNonOptedIn: campaignIncludeNonOptedIn }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || `Server returned status ${response.status}`);
       setCampaignAudience({ query: cleanQuery, mode: 'assistant', filters: null, ...data });
       const readinessMessage = data.sendReady ? '' : message(" {value0}", { value0: message(data.sendBlockReason) });
-      const filterMessage = data.count < data.subscriberCount ? message(" A filter can exclude subscribers who do not have matching booking history. Choose “All active opted-in subscribers” to include everyone.") : '';
+      const filterMessage = !data.includeNonOptedIn && data.count < data.subscriberCount ? message(" A filter can exclude subscribers who do not have matching booking history. Choose “All active opted-in subscribers” to include everyone.") : '';
       setCampaignConversation((current) => [...current, {
         role: 'assistant',
-        text: message("{value0} I found {value1} matching {value2} from {value3} active opted-in subscribers.{value4}{value5}", { value0: data.description, value1: data.count, value2: data.count === 1 ? message("person") : message("people"), value3: data.subscriberCount, value4: filterMessage, value5: readinessMessage }),
+        text: data.includeNonOptedIn
+          ? message("{value0} I found {value1} matching customers, including {value2} without an opt-in.{value3}", { value0: data.description, value1: data.count, value2: data.count - data.matchedOptedInCount, value3: readinessMessage })
+          : message("{value0} I found {value1} matching {value2} from {value3} active opted-in subscribers.{value4}{value5}", { value0: data.description, value1: data.count, value2: data.count === 1 ? message("person") : message("people"), value3: data.subscriberCount, value4: filterMessage, value5: readinessMessage }),
       }]);
     } catch (error) {
       setCampaignAudience(null);
@@ -7072,6 +7077,7 @@ function AdminPortal({
           query: campaignAudience.query,
           mode: campaignAudience.mode || 'assistant',
           filters: campaignAudience.filters || null,
+          includeNonOptedIn: campaignAudience.includeNonOptedIn === true,
           goal: campaignGoal,
         }),
       });
@@ -7080,7 +7086,7 @@ function AdminPortal({
       setCampaignSubject(data.draft.subject);
       setCampaignPreview(data.draft.preview);
       setCampaignMessage(data.draft.message);
-      setCampaignNotice(message("AI drafted a message for {value0} matching opted-in recipients. Review and edit it before saving or sending.", { value0: data.audienceCount }));
+      setCampaignNotice(message("AI drafted a message for {value0} matching recipients. Review and edit it before saving or sending.", { value0: data.audienceCount }));
     } catch (error) {
       setCampaignError(error.message || 'Unable to generate a campaign draft');
     } finally {
@@ -7095,7 +7101,9 @@ function AdminPortal({
       return;
     }
     const confirmed = window.confirm(
-      tr("Send “{value0}” to {value1} opted-in recipients?\n\nAudience: {value2}\n\nThis sends immediately from {value3}.", { value0: campaignSubject.trim(), value1: campaignAudience.count, value2: campaignAudience.description, value3: campaignAudience.senderEmail || 'mythaithaimassage@gmail.com' }),
+      campaignAudience.includeNonOptedIn
+        ? tr("Send “{value0}” to {value1} customers, including {value2} who have not opted in?\n\nUnsubscribed customers are excluded. Check applicable consent requirements before sending.\n\nAudience: {value3}\n\nThis sends immediately from {value4}.", { value0: campaignSubject.trim(), value1: campaignAudience.count, value2: campaignAudience.count - campaignAudience.matchedOptedInCount, value3: campaignAudience.description, value4: campaignAudience.senderEmail || 'mythaithaimassage@gmail.com' })
+        : tr("Send “{value0}” to {value1} opted-in recipients?\n\nAudience: {value2}\n\nThis sends immediately from {value3}.", { value0: campaignSubject.trim(), value1: campaignAudience.count, value2: campaignAudience.description, value3: campaignAudience.senderEmail || 'mythaithaimassage@gmail.com' }),
     );
     if (!confirmed) return;
     setIsSendingCampaign(true);
@@ -7119,6 +7127,7 @@ function AdminPortal({
           body: JSON.stringify({
             mode: 'manual',
             filters: campaignAudience.resolvedFilters,
+            includeNonOptedIn: campaignAudience.includeNonOptedIn === true,
             recipientEmails: emails.slice(offset, offset + 20),
             subject: campaignSubject,
             preview: campaignPreview,
@@ -10044,14 +10053,14 @@ function AdminPortal({
                 <MobileHelp><p className="mt-1 max-w-2xl text-sm text-slate-500">{tr("Build an audience with chat, review your message, and send from mythaithaimassage@gmail.com.")}</p></MobileHelp>
               </div>
             </div>
-            <div className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs leading-5 text-emerald-950">{tr("Campaigns go only to people who checked the optional marketing consent box when booking and remain subscribed. Each email includes an unsubscribe link. Appointment confirmations and receipts are separate.")}</div>
+            <div className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs leading-5 text-emerald-950">{tr("Campaigns default to opted-in subscribers. You can also include customers who have not opted in; check applicable consent requirements before sending. Unsubscribed customers are always excluded, and each email includes an unsubscribe link.")}</div>
           </section>
           {campaignError && <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">{tr(campaignError)}</div>}
           {campaignNotice && <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">{tr(campaignNotice)}</div>}
           <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div><h3 className="font-bold text-slate-900">{tr("Audience assistant")}</h3><MobileHelp><p className="mt-1 text-xs leading-5 text-slate-500">{tr("Describe a segment in your own words, or switch to manual filters to pick it yourself. The list is rebuilt from the live database every time, so deleted customers are removed automatically. Gemini only ever receives your description and the branch, service, and membership names — never customer or patient data.")}</p></MobileHelp></div>
-              {campaignAudience && <span className="rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-900">{campaignAudience.count} {tr("matched /")} {campaignAudience.subscriberCount} {tr("opted in")}</span>}
+              {campaignAudience && <span className="rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-900">{campaignAudience.includeNonOptedIn ? tr("{value0} matched: {value1} opted in, {value2} not opted in", { value0: campaignAudience.count, value1: campaignAudience.matchedOptedInCount, value2: campaignAudience.count - campaignAudience.matchedOptedInCount }) : <>{campaignAudience.count} {tr("matched /")} {campaignAudience.subscriberCount} {tr("opted in")}</>}</span>}
             </div>
             <div className="mt-4 inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1">
               {[['assistant', 'Describe with Gemini'], ['manual', 'Manual filters']].map(([mode, label]) => (
@@ -10069,12 +10078,16 @@ function AdminPortal({
               disabled={isBuildingCampaignAudience || isSendingCampaign}
               className="ml-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-bold text-emerald-900 hover:bg-emerald-100 disabled:opacity-50"
             >
-              {tr("Select all opted-in customers")}
+              {campaignIncludeNonOptedIn ? tr("Select all eligible customers") : tr("Select all opted-in customers")}
             </button>
+            <label className="mt-3 flex items-start gap-2 text-xs font-semibold leading-5 text-slate-700">
+              <input type="checkbox" checked={campaignIncludeNonOptedIn} disabled={isBuildingCampaignAudience || isSendingCampaign} onChange={(event) => { setCampaignIncludeNonOptedIn(event.target.checked); setCampaignAudience(null); }} className="mt-0.5 h-4 w-4 rounded border-slate-300" />
+              <span>{tr("Include customers who have not opted in")}<span className="block font-normal text-slate-500">{tr("Uses customer booking and loyalty records. Unsubscribed customers remain excluded; this does not record marketing consent.")}</span></span>
+            </label>
             {campaignAudienceMode === 'assistant' && campaignAudienceOptions && !campaignAudienceOptions.geminiReady && <p className="mt-2 text-xs font-semibold text-amber-800">{tr(campaignAudienceOptions.geminiBlockReason)}</p>}
             <div aria-live="polite" className="mt-4 max-h-56 space-y-2 overflow-y-auto rounded-xl bg-slate-50 p-3">
               {campaignConversation.map((entry, index) => <div key={`${entry.role}-${index}`} className={`max-w-[90%] rounded-xl px-3.5 py-2.5 text-xs leading-5 ${entry.role === 'user' ? 'ml-auto bg-emerald-950 text-white' : 'bg-white text-slate-700 shadow-sm'}`}>{entry.role === "assistant" ? tr(entry.text) : entry.text}</div>)}
-              {isBuildingCampaignAudience && <p className="text-xs text-slate-500">{tr("Checking opted-in contacts and booking history…")}</p>}
+              {isBuildingCampaignAudience && <p className="text-xs text-slate-500">{tr("Checking contacts and booking history…")}</p>}
             </div>
             <form onSubmit={(event) => { event.preventDefault(); askCampaignAudience(); }} className={`mt-3 gap-2 ${campaignAudienceMode === 'assistant' ? 'flex' : 'hidden'}`}>
               <input value={campaignChatInput} onChange={(event) => setCampaignChatInput(event.target.value)} maxLength={300} disabled={isSendingCampaign} placeholder={tr("e.g. All active opted-in subscribers")} className="min-w-0 flex-1 rounded-xl border border-slate-200 px-3.5 py-3 text-sm outline-none focus:border-emerald-700 focus:ring-4 focus:ring-emerald-100 disabled:bg-slate-50" />
@@ -10168,7 +10181,7 @@ function AdminPortal({
               {campaignManualFilters.frequencyMin && <p className="mt-3 text-xs leading-5 text-slate-500">{tr("Counts past bookings in the selected date range, excluding cancellations and no-shows. Attendance is not verified. Each calendar month touched by the range counts as one month in the average, including partial months.")}</p>}
               <div className="mt-3 flex flex-wrap items-center gap-4">
                 <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700"><input type="checkbox" checked={campaignManualFilters.recurring} disabled={!campaignManualFilters.weekday} onChange={(event) => setCampaignManualFilters((current) => ({ ...current, recurring: event.target.checked }))} className="h-4 w-4 rounded border-slate-300" />{tr("Only regulars (two or more visits that weekday)")}</label>
-                <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700"><input type="checkbox" checked={campaignManualFilters.allOptedIn} onChange={(event) => setCampaignManualFilters((current) => ({ ...current, allOptedIn: event.target.checked }))} className="h-4 w-4 rounded border-slate-300" />{tr("All active opted-in subscribers")}</label>
+                <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700"><input type="checkbox" checked={campaignManualFilters.allOptedIn} onChange={(event) => setCampaignManualFilters((current) => ({ ...current, allOptedIn: event.target.checked }))} className="h-4 w-4 rounded border-slate-300" />{campaignIncludeNonOptedIn ? tr("All eligible customers") : tr("All active opted-in subscribers")}</label>
               </div>
               <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
                 <p className="text-[10px] leading-4 text-slate-500">{tr("Manual filters run entirely on your own data — nothing is sent to an AI service.")} {tr("Birthday filtering uses date of birth only when selected; birth dates are never sent to AI.")}</p>
@@ -10180,9 +10193,9 @@ function AdminPortal({
             </form>}
             {campaignAudience && <div className="mt-4 rounded-xl border border-slate-200 bg-white p-4">
               <p className="text-sm font-bold text-slate-900">{tr(campaignAudience.description)}</p>
-              <p className="mt-1 text-xs text-slate-500">{campaignAudience.count ? tr("Examples: {value0}", { value0: campaignAudience.sampleNames.join(', ') }) : campaignAudience.subscriberCount ? tr("No opted-in subscribers match that description yet.") : tr("There are no opted-in subscribers yet. New customers can choose marketing emails in the booking form.")}</p>
+              <p className="mt-1 text-xs text-slate-500">{campaignAudience.count ? tr("Examples: {value0}", { value0: campaignAudience.sampleNames.join(', ') }) : campaignAudience.includeNonOptedIn ? tr("No eligible customers match that description yet.") : campaignAudience.subscriberCount ? tr("No opted-in subscribers match that description yet.") : tr("There are no opted-in subscribers yet. New customers can choose marketing emails in the booking form.")}</p>
               {campaignAudience.resolvedFilters?.membershipType && <p className="mt-2 text-xs text-slate-600">{tr("Loyalty members: {value0} registered; {value1} opted in to marketing. Other filters may further reduce matches.", { value0: campaignAudience.loyaltyMemberCount, value1: campaignAudience.loyaltySubscriberCount })}</p>}
-              {campaignAudience.count < campaignAudience.subscriberCount && campaignAudience.subscriberCount > 0 && <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900">{tr("This filter matches")} {campaignAudience.count} {tr("of")} {campaignAudience.subscriberCount} {tr("active opted-in subscribers. A branch, weekday, or date filter requires a matching booking in the history. Choose “All active opted-in subscribers” above to include everyone.")}</p>}
+              {!campaignAudience.includeNonOptedIn && campaignAudience.count < campaignAudience.subscriberCount && campaignAudience.subscriberCount > 0 && <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900">{tr("This filter matches")} {campaignAudience.count} {tr("of")} {campaignAudience.subscriberCount} {tr("active opted-in subscribers. A branch, weekday, or date filter requires a matching booking in the history. Choose “All active opted-in subscribers” above to include everyone.")}</p>}
               {campaignAudience.removedContacts?.length > 0 && <p className="mt-2 rounded-lg bg-slate-100 px-3 py-2 text-xs leading-5 text-slate-600">{campaignAudience.removedContacts.length} {tr("contact")}{campaignAudience.removedContacts.length === 1 ? '' : tr("s")} {tr("with no remaining customer records")} {campaignAudience.removedContacts.length === 1 ? tr("was") : tr("were")} {tr("removed from the marketing list.")}</p>}
               {!campaignAudience.sendReady && <p className="mt-2 text-xs font-semibold text-amber-800">{tr(campaignAudience.sendBlockReason)}</p>}
               <p className="mt-2 text-xs text-amber-800">{tr("Campaigns send in batches while this page stays open. Gmail sending limits still apply.")}</p>
@@ -10228,7 +10241,7 @@ function AdminPortal({
               <div className="mb-4 flex items-center gap-2"><Eye className="h-4 w-4 text-slate-500" /><h3 className="font-bold text-slate-900">{tr("Email preview")}</h3></div>
               <div className="overflow-hidden rounded-xl border border-slate-200">
                 <div className="border-b border-slate-100 bg-slate-50 px-4 py-3"><p className="text-[10px] text-slate-400">{tr("MY THAI THAI · to your subscribers")}</p><p className="mt-1 text-xs font-bold text-slate-800">{campaignSubject || tr("Your campaign subject")}</p><p className="mt-1 truncate text-[11px] text-slate-500">{campaignPreview || tr("Preview text appears here")}</p></div>
-                <div className="min-h-48 whitespace-pre-wrap px-5 py-5 text-sm leading-6 text-slate-700">{campaignMessage.replace(/{{\s*first_name\s*}}/gi, () => campaignAudience?.sampleFirstName || 'customer') || tr("Your message preview will appear here as you write.")}<div className="mt-8 border-t border-slate-100 pt-4 text-[10px] leading-5 text-slate-400">{tr("MY THAI THAI · Business mailing address from profile")}<br />{tr("You are receiving this because you opted in to promotional emails.")}<br /><span className="underline">{tr("Unsubscribe")}</span></div></div>
+                <div className="min-h-48 whitespace-pre-wrap px-5 py-5 text-sm leading-6 text-slate-700">{campaignMessage.replace(/{{\s*first_name\s*}}/gi, () => campaignAudience?.sampleFirstName || 'customer') || tr("Your message preview will appear here as you write.")}<div className="mt-8 border-t border-slate-100 pt-4 text-[10px] leading-5 text-slate-400">{tr("MY THAI THAI · Business mailing address from profile")}<br /><span className="underline">{tr("Unsubscribe")}</span></div></div>
               </div>
               <p className="mt-3 text-[11px] leading-5 text-slate-500">{tr("Campaign emails include your business mailing address and an unsubscribe link. Sending requires Gmail OAuth and a mailing address in Business profile.")}</p>
             </section>

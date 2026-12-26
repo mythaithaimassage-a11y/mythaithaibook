@@ -3702,7 +3702,10 @@ async function recordMarketingConsent(sheets, payload) {
   if (rowIndex >= 0 && String(rows[rowIndex][2] || '').toLowerCase() === 'subscribed') {
     return;
   }
-  const token = crypto.randomBytes(32).toString('hex');
+  const previous = rows[rowIndex];
+  const token = String(previous?.[2] || '').trim().toLowerCase() === 'not_opted_in' &&
+    /^[a-f0-9]{64}$/.test(String(previous?.[5] || ''))
+    ? previous[5] : crypto.randomBytes(32).toString('hex');
   const values = [[email, name, 'subscribed', now, 'booking form opt-in', token, '']];
   if (rowIndex >= 0) {
     await sheets.spreadsheets.values.update({
@@ -3719,6 +3722,53 @@ async function recordMarketingConsent(sheets, payload) {
     valueInputOption: 'RAW',
     requestBody: { values },
   });
+}
+
+async function prepareCampaignRecipients(sheets, recipients, includeNonOptedIn) {
+  const indexRows = (rows) => {
+    const indexed = new Map();
+    for (const row of rows) {
+      const email = String(row[0] || '').trim().toLowerCase();
+      const existing = indexed.get(email) || [];
+      existing.push(row);
+      indexed.set(email, existing);
+    }
+    return indexed;
+  };
+  let contacts = indexRows(await getMarketingContactRows(sheets));
+  const newRows = [];
+  for (const recipient of recipients) {
+    const rows = contacts.get(recipient.email) || [];
+    if (rows.some((row) => String(row[2] || '').trim().toLowerCase() === 'unsubscribed')) continue;
+    if (!rows.length && includeNonOptedIn) {
+      newRows.push([recipient.email, recipient.name, 'not_opted_in', '', '', crypto.randomBytes(32).toString('hex'), '']);
+    }
+  }
+  if (newRows.length) {
+    await sheets.spreadsheets.values.append({
+      spreadsheetId: process.env.GOOGLE_SPREADSHEET_ID,
+      range: 'MarketingContacts!A:G',
+      valueInputOption: 'RAW',
+      requestBody: { values: newRows },
+    });
+    contacts = indexRows(await getMarketingContactRows(sheets));
+  }
+  const tokens = new Map();
+  for (const recipient of recipients) {
+    const rows = contacts.get(recipient.email) || [];
+    if (rows.some((row) => String(row[2] || '').trim().toLowerCase() === 'unsubscribed')) continue;
+    const contact = rows.find((row) => String(row[2] || '').trim().toLowerCase() === 'subscribed')
+      || (includeNonOptedIn && rows.find((row) => String(row[2] || '').trim().toLowerCase() === 'not_opted_in'));
+    if (!contact) {
+      if (includeNonOptedIn) throw new Error('Could not verify the recipient marketing status. Check MarketingContacts before sending.');
+      continue;
+    }
+    if (!/^[a-f0-9]{64}$/.test(String(contact[5] || ''))) {
+      throw new Error('A campaign recipient has an invalid unsubscribe token. Check MarketingContacts before sending.');
+    }
+    tokens.set(recipient.email, String(contact[5]));
+  }
+  return tokens;
 }
 
 // --- Google review requests -----------------------------------------------
@@ -4353,11 +4403,12 @@ function readAudienceRequest(body) {
     query: String(body?.query || ''),
     mode: ['assistant', 'keyword', 'manual'].includes(mode) ? mode : 'assistant',
     filters: body?.filters && typeof body.filters === 'object' ? body.filters : null,
+    includeNonOptedIn: body?.includeNonOptedIn === true,
   };
 }
 
 async function resolveMarketingAudience(sheets, bigquery, request) {
-  const { query = '', mode = 'assistant', filters = null } = typeof request === 'string'
+  const { query = '', mode = 'assistant', filters = null, includeNonOptedIn = false } = typeof request === 'string'
     ? { query: request }
     : (request || {});
   const [rawContacts, bookingResult, membersResult] = await Promise.all([
@@ -4376,6 +4427,12 @@ async function resolveMarketingAudience(sheets, bigquery, request) {
   const criteria = mode === 'manual'
     ? buildManualAudienceCriteria(filters, bookingRows)
     : await buildAssistantAudienceCriteria(query, bookingRows, mode);
+  if (includeNonOptedIn) {
+    criteria.description = criteria.description
+      .replace('Opted-in customers with ', 'Customers, including those not opted in, with ')
+      .replace('all active opted-in subscribers', 'all eligible customers');
+    if (criteria.source === 'manual') criteria.query = criteria.query.replace('all opted-in subscribers', 'all eligible customers');
+  }
   const birthdayRows = criteria.birthdayWindow
     ? await bqMarketingBirthdayRowsGet(bigquery, sheets)
     : [];
@@ -4430,11 +4487,32 @@ async function resolveMarketingAudience(sheets, bigquery, request) {
       bookingCountByEmail.set(email, (bookingCountByEmail.get(email) || 0) + 1);
     }
   }
+  const unsubscribedEmails = new Set(contacts.filter((row) =>
+    String(row[2] || '').trim().toLowerCase() === 'unsubscribed')
+    .map((row) => String(row[0] || '').trim().toLowerCase()));
   const activeContacts = contacts.filter((row) =>
-    String(row[2] || '').toLowerCase() === 'subscribed' &&
+    String(row[2] || '').trim().toLowerCase() === 'subscribed' &&
+    !unsubscribedEmails.has(String(row[0] || '').trim().toLowerCase()) &&
     /^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(String(row[0] || '').trim()) &&
     /^[a-f0-9]{64}$/.test(String(row[5] || '')));
-  let recipients = activeContacts
+  const candidates = [...activeContacts];
+  if (includeNonOptedIn) {
+    const contactEmails = new Set(contacts.map((row) => String(row[0] || '').trim().toLowerCase()));
+    candidates.push(...contacts.filter((row) =>
+      String(row[2] || '').trim().toLowerCase() === 'not_opted_in' &&
+      !unsubscribedEmails.has(String(row[0] || '').trim().toLowerCase()) &&
+      /^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(String(row[0] || '').trim()) &&
+      /^[a-f0-9]{64}$/.test(String(row[5] || ''))));
+    for (const [email, name] of [
+      ...bookingRows.map((row) => [String(row[3] || '').trim().toLowerCase(), String(row[1] || '').trim()]),
+      ...memberRows.map((row) => [normalizeLoyaltyEmail(row[0]), String(row[1] || '').trim()]),
+    ]) {
+      if (!/^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(email) || contactEmails.has(email)) continue;
+      contactEmails.add(email);
+      candidates.push([email, name, 'not_opted_in', '', '', '']);
+    }
+  }
+  let recipients = candidates
     .map((row) => {
       const email = String(row[0] || '').trim().toLowerCase();
       if (criteria.membershipType === 'loyalty' ? !membershipByEmail.has(email) :
@@ -4474,6 +4552,7 @@ async function resolveMarketingAudience(sheets, bigquery, request) {
       return {
         email,
         name: String(row[1] || '').trim(),
+        optedIn: String(row[2] || '').trim().toLowerCase() === 'subscribed',
         token: String(row[5] || ''),
         lastVisit: matchedHistory.reduce((latest, booking) => Math.max(latest, booking.timestamp), 0),
         consentAt: String(row[3] || ''),
@@ -4548,7 +4627,7 @@ async function generateCampaignCopy(goal, audienceDescription, audienceCount) {
       input: JSON.stringify({
         campaignGoal: cleanGoal,
         audience: String(audienceDescription || '').slice(0, 300),
-        optedInRecipientCount: Number(audienceCount) || 0,
+        recipientCount: Number(audienceCount) || 0,
       }),
       response_format: {
         type: 'text',
@@ -6142,8 +6221,10 @@ export default async function handler(req, res) {
             if (member) engagement.loyalty = String(member[5] || 'Member');
           }
           if (contacts.status === 'fulfilled') {
-            const contact = contacts.value.find((row) => String(row[0] || '').trim().toLowerCase() === key);
-            if (contact) engagement.marketing = String(contact[2] || '').toLowerCase() === 'subscribed' ? 'subscribed' : 'unsubscribed';
+            const statuses = contacts.value.filter((row) => String(row[0] || '').trim().toLowerCase() === key)
+              .map((row) => String(row[2] || '').trim().toLowerCase());
+            if (statuses.includes('unsubscribed')) engagement.marketing = 'unsubscribed';
+            else if (statuses.includes('subscribed')) engagement.marketing = 'subscribed';
           }
           if (reviews.status === 'fulfilled') {
             const sent = reviews.value.filter((row) => String(row[0] || '').trim().toLowerCase() === key).map((row) => String(row[3] || '')).sort();
@@ -8969,7 +9050,7 @@ export default async function handler(req, res) {
         return res.status(400).json({ message: 'This unsubscribe link is invalid or incomplete.' });
       }
       const contacts = await getMarketingContactRows(sheets);
-      const contact = contacts.find((row) => row[5] === token && String(row[2] || '').toLowerCase() === 'subscribed');
+      const contact = contacts.find((row) => row[5] === token && ['subscribed', 'not_opted_in'].includes(String(row[2] || '').trim().toLowerCase()));
       const message = contact
         ? 'Confirm that you want to unsubscribe from MY THAI THAI marketing emails.'
         : 'This email address is already unsubscribed, or this link is no longer valid.';
@@ -8987,7 +9068,7 @@ export default async function handler(req, res) {
         return res.status(400).json({ message: 'This unsubscribe link is invalid or incomplete.' });
       }
       const contacts = await getMarketingContactRows(sheets);
-      const rowIndex = contacts.findIndex((row) => row[5] === token && String(row[2] || '').toLowerCase() === 'subscribed');
+      const rowIndex = contacts.findIndex((row) => row[5] === token && ['subscribed', 'not_opted_in'].includes(String(row[2] || '').trim().toLowerCase()));
       if (rowIndex < 0) {
         return res.status(200).json({ status: 'already_unsubscribed' });
       }
@@ -9032,7 +9113,9 @@ export default async function handler(req, res) {
       return res.status(200).json({
         description: audience.criteria.description,
         count: audience.recipients.length,
+        matchedOptedInCount: audience.recipients.filter((recipient) => recipient.optedIn).length,
         subscriberCount: audience.subscriberCount,
+        includeNonOptedIn: req.body?.includeNonOptedIn === true,
         loyaltyMemberCount: audience.loyaltyMemberCount,
         loyaltySubscriberCount: audience.loyaltySubscriberCount,
         sampleNames: audience.recipients.slice(0, 3).map((recipient) => recipient.name || 'Subscriber'),
@@ -9091,7 +9174,7 @@ export default async function handler(req, res) {
       const audience = await resolveMarketingAudience(sheets, bigquery, readAudienceRequest(req.body));
       const selectedEmails = new Set(requestedEmails);
       const recipients = audience.recipients.filter((recipient) => selectedEmails.has(recipient.email));
-      const skipped = requestedEmails.length - recipients.length;
+      let skipped = requestedEmails.length - recipients.length;
       if (!recipients.length) return res.status(200).json({ sent: 0, failed: 0, skipped, audienceCount: requestedEmails.length });
       const businessProfile = await getBusinessProfile(sheets);
       const sendBlockReason = getCampaignSendBlockReason(businessProfile);
@@ -9100,9 +9183,17 @@ export default async function handler(req, res) {
       const results = { sent: 0, failed: 0 };
       const deliveryLog = [];
       const sentAt = new Date().toISOString();
+      const tokens = await prepareCampaignRecipients(sheets, recipients, req.body?.includeNonOptedIn === true);
+      let processedRecipients = 0;
       for (const recipient of recipients) {
+        processedRecipients += 1;
         try {
-          const unsubscribeUrl = getCampaignUnsubscribeUrl(req, recipient.token);
+          const token = tokens.get(recipient.email);
+          if (!token) {
+            skipped += 1;
+            continue;
+          }
+          const unsubscribeUrl = getCampaignUnsubscribeUrl(req, token);
           await sendMarketingEmail(gmail, campaign, recipient, businessProfile, unsubscribeUrl);
           results.sent += 1;
           deliveryLog.push({ email: recipient.email, name: recipient.name, deliveryStatus: 'SENT', sentAt });
@@ -9142,7 +9233,7 @@ export default async function handler(req, res) {
         campaignId,
         logWarning,
         skipped,
-        unattempted: recipients.length - deliveryLog.length,
+        unattempted: recipients.length - processedRecipients,
         audienceCount: requestedEmails.length,
         description: audience.criteria.description,
       });

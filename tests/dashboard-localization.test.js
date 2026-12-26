@@ -406,7 +406,9 @@ test('marketing offers a one-click audience for all opted-in customers in both l
   const english = render('marketing', 'en');
   assert.match(english, /Select all opted-in customers/);
   assert.match(english, /Customers with birthdays in the next 30 days/);
-  assert.match(english, /Campaigns go only to people who checked the optional marketing consent box/);
+  assert.match(english, /Campaigns default to opted-in subscribers/);
+  assert.match(english, /Include customers who have not opted in/);
+  assert.match(english, /Unsubscribed customers are always excluded/);
   const englishManual = render('marketing', 'en', { campaignAudienceMode: 'manual' });
   assert.match(englishManual, /Returning \(2\+ past bookings\)/);
   const thai = render('marketing', 'th', { campaignAudienceMode: 'manual' });
@@ -414,6 +416,13 @@ test('marketing offers a one-click audience for all opted-in customers in both l
   assert.match(thai, /วันเกิด/);
   assert.match(thai, /กลับมาใช้บริการ \(จองแล้ว 2 ครั้งขึ้นไป\)/);
   assert.doesNotMatch(thai, />Select all opted-in customers</);
+  const expanded = render('marketing', 'en', { campaignIncludeNonOptedIn: true, campaignAudience: {
+    count: 4, matchedOptedInCount: 1, subscriberCount: 1, includeNonOptedIn: true,
+    description: 'Customers', sampleNames: [], resolvedFilters: {}, sendReady: true, copyAssistantReady: true,
+  } });
+  assert.match(expanded, /4 matched: 1 opted in, 3 not opted in/);
+  assert.match(expanded, /Select all eligible customers/);
+  assert.doesNotMatch(expanded, /4 matched \/ 1 opted in/);
 });
 
 test('marketing exposes loyalty tiers and configurable monthly frequency in both languages', () => {

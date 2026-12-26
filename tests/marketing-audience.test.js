@@ -20,6 +20,9 @@ const functionNames = [
   'sendMarketingEmail',
   'escapeHtml',
   'isValidMembershipDate',
+  'prepareCampaignRecipients',
+  'recordMarketingConsent',
+  'readAudienceRequest',
 ];
 const constantNames = new Set([
   'WEEKDAYS',
@@ -30,9 +33,13 @@ const constantNames = new Set([
 ]);
 const declarations = [];
 let sendBlock;
+const unsubscribeBlocks = {};
 function collect(node) {
   if (ts.isIfStatement(node) && node.expression.getText(ast) === "req.method === 'POST' && view === 'campaign-send'") {
     sendBlock = node.thenStatement.getText(ast);
+  }
+  if (ts.isIfStatement(node) && node.expression.getText(ast).startsWith("view === 'unsubscribe' && req.method === ")) {
+    unsubscribeBlocks[node.expression.getText(ast).includes("'GET'") ? 'get' : 'post'] = node.thenStatement.getText(ast);
   }
   if (ts.isFunctionDeclaration(node) && functionNames.includes(node.name?.text)) {
     declarations.push(node.getText(ast));
@@ -174,13 +181,14 @@ test('campaign batches handle more than 50 selected recipients and recheck live 
     }));
     const delivered = [];
     const logs = [];
-    const run = async (emails, liveRecipients, failEmail = '') => {
+    const run = async (emails, liveRecipients, failEmail = '', unsubscribedAfterPreview = '') => {
       const res = { statusCode: 0, body: null, status(code) { this.statusCode = code; return this; }, json(body) { this.body = body; return this; } };
       await vm.runInNewContext(`(async () => ${sendBlock})()`, {
         req: { body: { subject: 'Hello', message: 'Dear {{first_name}},', recipientEmails: emails } }, res, sheets: {},
         getBigQueryClient: () => ({}), readAudienceRequest: () => ({}),
         resolveMarketingAudience: async () => ({ recipients: liveRecipients, criteria: { query: '', description: 'Customers' } }),
         getBusinessProfile: async () => ({}), getCampaignSendBlockReason: () => '',
+        prepareCampaignRecipients: async (_sheets, batch) => new Map(batch.filter((recipient) => recipient.email !== unsubscribedAfterPreview).map((recipient) => [recipient.email, recipient.token])),
         createGmailApi: () => ({}), getCampaignUnsubscribeUrl: () => 'https://example.com/unsubscribe',
         sendMarketingEmail: async (_gmail, _campaign, recipient) => {
           if (recipient.email === failEmail) throw new Error('quota');
@@ -210,6 +218,10 @@ test('campaign batches handle more than 50 selected recipients and recheck live 
     assert.equal(failure.body.sent, 1);
     assert.equal(failure.body.failed, 1);
     assert.equal(failure.body.unattempted, 3);
+    const suppressed = await run(emails.slice(0, 3), recipients, '', emails[1]);
+    assert.equal(suppressed.body.sent, 2);
+    assert.equal(suppressed.body.skipped, 1);
+    assert.equal(suppressed.body.unattempted, 0);
     assert.equal((await run(emails.slice(0, 21), recipients)).statusCode, 400);
 });
 
@@ -226,12 +238,12 @@ test('dashboard sends a fixed audience in batches and stops on an uncertain resp
   find(appAst);
   const emails = Array.from({ length: 65 }, (_, index) => `client${index}@example.com`);
   const batches = [], errors = [], notices = [];
-  let fail = false;
+  let fail = false, confirmation = '';
   const context = {
     isBuildingCampaignAudience: false, isSendingCampaign: false,
     campaignAudience: { sendReady: true, count: emails.length, recipientEmails: emails, resolvedFilters: { allOptedIn: true } },
     campaignSubject: 'Hello', campaignMessage: 'Dear {{first_name}},', campaignPreview: '', campaignGoal: '',
-    window: { confirm: () => true }, tr: (text) => text, message: (text) => text,
+    window: { confirm: (text) => { confirmation = text; return true; } }, tr: (text) => text, message: (text) => text,
     setIsSendingCampaign: () => {}, setCampaignError: (value) => errors.push(value),
     setCampaignNotice: (value) => notices.push(value), setCampaignAudience: () => {},
     setCampaignConversation: () => {}, loadCampaignHistory: () => {},
@@ -252,6 +264,13 @@ test('dashboard sends a fixed audience in batches and stops on an uncertain resp
   await vm.runInNewContext(`(${sendCampaign})()`, context);
   assert.equal(batches.length, 2);
   assert.match(errors.at(-1), /last batch may have been partly delivered/i);
+  batches.length = 0;
+  fail = false;
+  context.campaignAudience.includeNonOptedIn = true;
+  context.campaignAudience.matchedOptedInCount = 1;
+  await vm.runInNewContext(`(${sendCampaign})()`, context);
+  assert.match(confirmation, /have not opted in/);
+  assert.ok(batches.every((batch) => batch.includeNonOptedIn === true));
 });
 
 test('monthly frequency validates ranges and freezes preset dates for delivery', () => {
@@ -337,4 +356,97 @@ test('loyalty and monthly frequency filters honor consent, range, status, tier a
   assert.deepEqual(emails(await find({
     frequencyMin: '1', frequencyPeriod: 'custom', frequencyStart: today, frequencyEnd: today,
   })), ['d@example.com']);
+});
+
+test('expanded audiences include known customers without opt-in but always suppress unsubscribes', async () => {
+  const token = 'a'.repeat(64);
+  const contacts = [
+    ['opted@example.com', 'Opted', 'subscribed', '', '', token],
+    ['blocked@example.com', 'Blocked', 'subscribed', '', '', token],
+    ['blocked@example.com', 'Blocked', 'unsubscribed', '', '', 'b'.repeat(64)],
+    ['noopt@example.com', 'No Opt', 'not_opted_in', '', '', 'c'.repeat(64)],
+    ['unknown@example.com', 'Unknown', 'unknown', '', '', 'd'.repeat(64)],
+  ];
+  const bookings = ['opted', 'blocked', 'noopt', 'new', 'unknown'].map((name, i) =>
+    [`booking-${i}`, name, '', `${name}@example.com`, 'Central', 'Massage', '', '2024-01-01']);
+  const runtime = vm.runInNewContext(`${declarations.join('\n')}\n({ resolveMarketingAudience, readAudienceRequest })`, {
+    CALENDAR_TIME_ZONE: 'America/Toronto',
+    getMarketingContactRows: async () => contacts,
+    bqFetchBookingRows: async () => ({ data: { values: bookings } }),
+    bqLoyaltyValuesGet: async () => ({ data: { values: [['Email'], ['member@example.com', 'Member', '', '', '', 'gold']] } }),
+    pruneDeletedMarketingContacts: async (_sheets, rows) => ({ contacts: rows, removed: [] }),
+    normalizeLoyaltyEmail: (email) => String(email || '').trim().toLowerCase(),
+  });
+  const request = { mode: 'manual', filters: { allOptedIn: true } };
+  const emailList = (audience) => Array.from(audience.recipients, (recipient) => recipient.email).sort();
+  assert.deepEqual(emailList(await runtime.resolveMarketingAudience({}, {}, request)), ['opted@example.com']);
+  const expanded = await runtime.resolveMarketingAudience({}, {}, { ...request, includeNonOptedIn: true });
+  assert.deepEqual(emailList(expanded), ['member@example.com', 'new@example.com', 'noopt@example.com', 'opted@example.com']);
+  assert.equal(expanded.subscriberCount, 1);
+  assert.equal(expanded.recipients.filter((recipient) => recipient.optedIn).length, 1);
+  assert.match(expanded.criteria.description, /including those not opted in/);
+  assert.equal(runtime.readAudienceRequest({ includeNonOptedIn: 'true' }).includeNonOptedIn, false);
+  assert.equal(runtime.readAudienceRequest({ includeNonOptedIn: true }).includeNonOptedIn, true);
+});
+
+test('non-opted-in recipients receive working unsubscribe links without being enrolled', async () => {
+  const rows = [];
+  const sheets = { spreadsheets: { values: {
+    append: async ({ requestBody }) => { rows.push(...requestBody.values.map((row) => [...row])); },
+    update: async ({ range, requestBody }) => {
+      const index = Number(range.match(/\d+/)[0]) - 2;
+      if (range.includes('!A')) rows[index] = [...requestBody.values[0]];
+      else rows[index].splice(2, 5, ...requestBody.values[0]);
+    },
+  } } };
+  const context = {
+    crypto, process: { env: { GOOGLE_SPREADSHEET_ID: 'sheet' } },
+    getMarketingContactRows: async () => rows,
+  };
+  const runtime = vm.runInNewContext(`${declarations.join('\n')}\n({ prepareCampaignRecipients, recordMarketingConsent })`, context);
+  const customer = { email: 'client@example.com', name: 'Client' };
+  assert.equal((await runtime.prepareCampaignRecipients(sheets, [customer], false)).has(customer.email), false);
+  const token = (await runtime.prepareCampaignRecipients(sheets, [customer], true)).get(customer.email);
+  assert.match(token, /^[a-f0-9]{64}$/);
+  assert.equal(rows[0][2], 'not_opted_in');
+  assert.equal(rows[0][3], '');
+  assert.equal((await runtime.prepareCampaignRecipients(sheets, [customer], true)).get(customer.email), token);
+  await runtime.recordMarketingConsent(sheets, { email: customer.email, customerName: customer.name });
+  assert.equal(rows[0][2], 'subscribed');
+  assert.equal(rows[0][5], token);
+
+  const nonOpted = { email: 'other@example.com', name: 'Other' };
+  const nonOptedToken = (await runtime.prepareCampaignRecipients(sheets, [nonOpted], true)).get(nonOpted.email);
+  const response = () => ({
+    headers: {}, code: 0, body: null,
+    setHeader(name, value) { this.headers[name] = value; },
+    status(code) { this.code = code; return this; },
+    json(body) { this.body = body; return this; },
+    send(body) { this.body = body; return this; },
+  });
+  const getResponse = response();
+  await vm.runInNewContext(`(async () => ${unsubscribeBlocks.get})()`, {
+    ...context, sheets, req: { query: { token: nonOptedToken } }, res: getResponse,
+  });
+  assert.match(getResponse.body, /<form method="post"/);
+  const postResponse = response();
+  await vm.runInNewContext(`(async () => ${unsubscribeBlocks.post})()`, {
+    ...context, sheets, req: { query: { token: nonOptedToken }, headers: { 'list-unsubscribe': 'One-Click' }, body: {} }, res: postResponse,
+  });
+  assert.equal(postResponse.body.status, 'unsubscribed');
+  assert.equal(rows[1][2], 'unsubscribed');
+  assert.equal((await runtime.prepareCampaignRecipients(sheets, [nonOpted], true)).has(nonOpted.email), false);
+  rows.push(['other@example.com', 'Other', 'not_opted_in', '', '', 'f'.repeat(64)]);
+  assert.equal((await runtime.prepareCampaignRecipients(sheets, [nonOpted], true)).has(nonOpted.email), false);
+
+  const raced = { email: 'raced@example.com', name: 'Raced' };
+  let reads = 0;
+  const raceRuntime = vm.runInNewContext(`${declarations.join('\n')}\n({ prepareCampaignRecipients })`, {
+    ...context,
+    getMarketingContactRows: async () => {
+      if (++reads === 2) rows.push([raced.email, raced.name, 'unsubscribed', '', '', 'e'.repeat(64)]);
+      return rows;
+    },
+  });
+  assert.equal((await raceRuntime.prepareCampaignRecipients(sheets, [raced], true)).has(raced.email), false);
 });

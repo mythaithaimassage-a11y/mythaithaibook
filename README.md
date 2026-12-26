@@ -1422,8 +1422,8 @@ service, weekday (optionally regulars only), recent-visit window,
 most-recent-customer cap, past booking count (excluding cancellations and
 no-shows), and upcoming birthdays. The membership selector includes all loyalty
 members and individual tiers such as Gold and Platinum. Loyalty enrollment does
-not grant marketing consent: only subscribed members are eligible, and the
-audience preview shows registered and opted-in loyalty totals.
+not grant marketing consent. The audience preview shows registered and opted-in
+loyalty totals.
 
 The monthly booking frequency filter supports a minimum count in any calendar
 month or an average per calendar month, with this month, last month, last 30
@@ -1454,11 +1454,17 @@ Flash writing assistant uses Google's Interactions API to generate an editable
 subject, preview, and message from the owner's campaign goal and aggregate
 audience description. It never receives customer names, email addresses, or
 booking rows, and it never sends generated copy automatically; generation
-requests are not stored by the provider. Customers are added only after
-checking the separate optional marketing consent box in the booking form.
-Existing booking or treatment-consent records are not imported as marketing
-consent. Campaigns include the business mailing address and unsubscribe links;
-unsubscribed contacts are excluded from future sends. Configure the Gmail OAuth
+requests are not stored by the provider. By default campaigns include only
+customers who checked the separate optional marketing consent box. The owner
+may explicitly choose **Include customers who have not opted in** to also
+select customers with booking or loyalty records; the owner must check applicable
+consent requirements before sending. This choice does not record an opt-in.
+Unsubscribed addresses are always excluded, including when duplicate contact
+rows exist. Customers who have not opted in get a `not_opted_in` contact record
+when first sent an email so their unsubscribe link works; a later explicit
+opt-in retains that link. Existing booking or treatment-consent records are
+not imported as marketing consent. Campaigns include the business mailing
+address and unsubscribe links. Configure the Gmail OAuth
 sender as `mythaithaimassage@gmail.com` with the existing `gmail.send` scope,
 and enter the full business mailing address in Business profile before sending.
 To enable AI copy generation, create a Gemini API key in
