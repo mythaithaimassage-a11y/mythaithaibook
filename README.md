@@ -336,7 +336,9 @@ time-ordered cards and a newest/oldest date-order control. The Home list default
 to oldest first and only shows today and future dates in Toronto time, including
 earlier appointments today. Choose **Past appointments** to see dates before
 today; switch back to **Today & upcoming** to return. Search, date ordering and
-branch filtering apply separately to the selected period. Edit, appointment
+branch filtering apply separately to the selected period. Past appointments
+default to newest first, while today and upcoming appointments default to
+oldest first. Edit, appointment
 details and owner-only delete use labelled, touch-sized icon buttons. Full
 references and notes remain available in appointment details; history-clearing
 tools are collapsed below the list.

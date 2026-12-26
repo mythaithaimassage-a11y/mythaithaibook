@@ -105,12 +105,34 @@ test('card icon actions invoke their original callbacks and date order can be ch
   assert.equal(walk(tree(), (node) => node.type === 'select').props.value, 'asc');
 });
 
+test('controlled date order reports user changes to its parent', () => {
+  const shallow = createTsLoader({
+    react: { ...React, useState: (initial) => [initial, () => assert.fail('controlled order must not update internal state')] },
+    './localization': { useTranslation: () => ({ translate: (value) => value, locale: 'en-CA', formatTime: (value) => value }) },
+  })(path).default;
+  const tree = shallow({ ...props, order: 'desc', onOrderChange: (value) => { changed = value; } });
+  let changed = '';
+  const controls = tree.props.children[0].props.children;
+  const select = controls[1].props.children[1];
+  assert.equal(select.props.value, 'desc');
+  select.props.onChange({ target: { value: 'asc' } });
+  assert.equal(changed, 'asc');
+});
+
 const appSource = readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
 const ast = ts.createSourceFile('App.tsx', appSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-let loadCalendar;
+let loadCalendar, scheduleOrdersInitial, scheduleOrderValue, scheduleOrderChange;
 const agendaExpressions = {};
 function visit(node) {
   if (ts.isVariableDeclaration(node) && node.name.getText(ast) === 'loadCalendar') loadCalendar = node.initializer.getText(ast);
+  if (ts.isVariableDeclaration(node) && ts.isArrayBindingPattern(node.name) && node.name.elements[0]?.getText(ast) === 'scheduleOrders') {
+    scheduleOrdersInitial = node.initializer.arguments[0].getText(ast);
+  }
+  if (ts.isJsxSelfClosingElement(node) && node.tagName.getText(ast) === 'AppointmentList' &&
+      node.attributes.properties.some((attribute) => attribute.name?.getText(ast) === 'bookings' && attribute.initializer?.expression?.getText(ast) === 'scheduleBookings')) {
+    scheduleOrderValue = node.attributes.properties.find((attribute) => attribute.name?.getText(ast) === 'order').initializer.expression.getText(ast);
+    scheduleOrderChange = node.attributes.properties.find((attribute) => attribute.name?.getText(ast) === 'onOrderChange').initializer.expression.getText(ast);
+  }
   if (ts.isVariableDeclaration(node) && ['bookingListDateParts', 'bookingListToday', 'agendaBookings', 'dashboardBookings', 'scheduleBookings'].includes(node.name.getText(ast))) {
     agendaExpressions[node.name.getText(ast)] = node.initializer.getText(ast);
   }
@@ -227,6 +249,27 @@ test('Schedule past appointments are opt-in, searchable, branch-filtered and exc
   assert.match(appSource, /useState<'upcoming' \| 'past'>\('upcoming'\)/);
   assert.match(appSource, /aria-pressed=\{schedulePeriod === 'past'\} onClick=\{\(\) => setSchedulePeriod\('past'\)\}/);
   assert.match(appSource, /aria-pressed=\{schedulePeriod === 'upcoming'\} onClick=\{\(\) => setSchedulePeriod\('upcoming'\)\}/);
+});
+
+test('Schedule defaults to newest past dates and keeps independent user-selected order for each period', () => {
+  const context = { scheduleOrders: vm.runInNewContext(`(${scheduleOrdersInitial})`), schedulePeriod: 'past' };
+  context.setScheduleOrders = (update) => { context.scheduleOrders = update(context.scheduleOrders); };
+  const selectedOrder = () => vm.runInNewContext(scheduleOrderValue, context);
+  const changeOrder = vm.runInNewContext(`(${scheduleOrderChange})`, context);
+  const entries = [{ ...booking, id: 'old', date: '2025-01-01' }, { ...booking, id: 'new', date: '2026-01-01' }];
+  const selected = () => render({ bookings: entries, order: selectedOrder(), onOrderChange: changeOrder });
+  let html = selected();
+  assert.match(html, /value="desc" selected="">Newest first/);
+  assert.ok(html.indexOf('dateTime="2026-01-01"') < html.indexOf('dateTime="2025-01-01"'));
+  changeOrder('asc');
+  assert.match(selected(), /value="asc" selected="">Oldest first/);
+  context.schedulePeriod = 'upcoming';
+  assert.equal(selectedOrder(), 'asc');
+  changeOrder('desc');
+  context.schedulePeriod = 'past';
+  assert.equal(selectedOrder(), 'asc');
+  context.schedulePeriod = 'upcoming';
+  assert.equal(selectedOrder(), 'desc');
 });
 
 test('agenda refresh requests all authorized bookings without a date filter and reports API errors', async () => {

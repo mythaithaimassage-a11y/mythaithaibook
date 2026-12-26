@@ -5333,6 +5333,7 @@ function AdminPortal({
   const [calendarSearch, setCalendarSearch] = useState('');
   const [scheduleSearch, setScheduleSearch] = useState('');
   const [schedulePeriod, setSchedulePeriod] = useState<'upcoming' | 'past'>('upcoming');
+  const [scheduleOrders, setScheduleOrders] = useState<{ upcoming: 'asc' | 'desc'; past: 'asc' | 'desc' }>({ upcoming: 'asc', past: 'desc' });
   const [calendarCoupleFilter, setCalendarCoupleFilter] = useState('all');
   const [calendarFiltersOpen, setCalendarFiltersOpen] = useState(false);
   const [calendarAutoRefresh, setCalendarAutoRefresh] = useState(true);
@@ -8060,7 +8061,7 @@ function AdminPortal({
               {tr(deleteBookingError)}
             </div>
           )}
-          <AppointmentList bookings={scheduleBookings} defaultOrder="asc" onOpen={openAppointmentDetails} onEdit={openBookingEditor} onBookAgain={(booking) => { setActiveTab('calendar'); bookAgain(booking); }}
+          <AppointmentList bookings={scheduleBookings} defaultOrder="asc" order={scheduleOrders[schedulePeriod]} onOrderChange={(order) => setScheduleOrders((current) => ({ ...current, [schedulePeriod]: order }))} onOpen={openAppointmentDetails} onEdit={openBookingEditor} onBookAgain={(booking) => { setActiveTab('calendar'); bookAgain(booking); }}
             onDelete={dashboardUser.role === 'owner' ? deleteBooking : undefined} deletingId={deletingBookingId} loading={isLoadingBookings} />
           {dashboardUser.role === 'owner' && <details className="rounded-xl border border-slate-200 text-xs text-slate-500">
             <summary className="cursor-pointer px-4 py-3 font-semibold">{tr("Booking history tools")}</summary>

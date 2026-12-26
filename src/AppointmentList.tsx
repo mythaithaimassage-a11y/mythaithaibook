@@ -52,6 +52,7 @@ export function groupAppointments(bookings: ListAppointment[], order: 'asc' | 'd
     }));
 }
 
+type DateOrder = 'asc' | 'desc';
 type Props = {
   bookings: ListAppointment[];
   onOpen: (booking: ListAppointment) => void;
@@ -59,13 +60,14 @@ type Props = {
   onBookAgain?: (booking: ListAppointment) => void;
   onDelete?: (id: string) => void;
   deletingId: string;
-  defaultOrder?: 'asc' | 'desc';
+  defaultOrder?: DateOrder;
   loading?: boolean;
-};
+} & ({ order: DateOrder; onOrderChange: (order: DateOrder) => void } | { order?: never; onOrderChange?: never });
 
-export default function AppointmentList({ bookings, onOpen, onEdit, onBookAgain, onDelete, deletingId, defaultOrder = 'desc', loading }: Props) {
+export default function AppointmentList({ bookings, onOpen, onEdit, onBookAgain, onDelete, deletingId, defaultOrder = 'desc', loading, order: selectedOrder, onOrderChange }: Props) {
   const { translate: tr, locale, formatTime } = useTranslation();
-  const [order, setOrder] = useState(defaultOrder);
+  const [internalOrder, setInternalOrder] = useState(defaultOrder);
+  const order = selectedOrder ?? internalOrder;
   const groups = groupAppointments(bookings, order);
   const actionClass = 'inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-slate-500 transition hover:bg-slate-100 hover:text-emerald-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-700 disabled:opacity-50';
 
@@ -75,7 +77,7 @@ export default function AppointmentList({ bookings, onOpen, onEdit, onBookAgain,
         <span role="status">{tr('{count} appointments', { count: bookings.length })}</span>
         <label className="inline-flex items-center gap-2">
           <span className="sr-only">{tr('Date order')}</span>
-          <select aria-label={tr('Date order')} value={order} onChange={(event) => setOrder(event.target.value === 'asc' ? 'asc' : 'desc')} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600">
+          <select aria-label={tr('Date order')} value={order} onChange={(event) => (onOrderChange ?? setInternalOrder)(event.target.value === 'asc' ? 'asc' : 'desc')} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600">
             <option value="desc">{tr('Newest first')}</option>
             <option value="asc">{tr('Oldest first')}</option>
           </select>
