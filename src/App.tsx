@@ -22,6 +22,8 @@ import WixBookings from './WixBookings';
 import PackageTracking from './PackageTracking';
 import CustomerVisits from './CustomerVisits';
 import CustomerSnapshot from './CustomerSnapshot';
+import CustomerProfiles from './CustomerProfiles';
+import CustomerMemoAlert from './CustomerMemoAlert';
 import EnrollGold from './EnrollGold';
 import ClearBookingHistory from './ClearBookingHistory';
 import WixCalendarSync from './WixCalendarSync';
@@ -7642,6 +7644,7 @@ function AdminPortal({
     { id: 'branches', label: 'Branches', icon: MapPin, section: 'Manage' },
     { id: 'work-schedule', label: 'Schedule & time off', icon: CalendarClock, section: dashboardUser.role === 'owner' ? 'Workspace' : 'Manage' },
     { id: 'patient-history', label: 'Patients', icon: UserRound, section: 'Manage' },
+    { id: 'customer-profiles', label: 'Customer profiles', icon: UserRound, section: 'Manage' },
     { id: 'wix-contacts', label: 'Wix contacts import', icon: Upload, section: 'Manage' },
     { id: 'wix-bookings', label: 'Wix bookings import', icon: Database, section: 'Manage' },
     { id: 'packages', label: 'Package tracking', icon: Layers, section: 'Grow' },
@@ -7656,6 +7659,7 @@ function AdminPortal({
   const visibleAdminNavigation = adminNavigation.filter((item) => {
     if (dashboardUser.role === 'owner') return true;
     if (item.id === 'schedule' || item.id === 'calendar' || item.id === 'work-schedule' || item.id === 'alerts') return true;
+    if (item.id === 'customer-profiles' && ['branch_manager', 'branch_receptionist'].includes(dashboardUser.role)) return true;
     if (dashboardUser.role === 'branch_manager' && item.id === 'reports') return true;
     if (dashboardUser.role === 'branch_manager' && item.id === 'dashboard-users') return true;
     return false;
@@ -7685,6 +7689,7 @@ function AdminPortal({
     branches: 'Branches',
     'work-schedule': 'Schedule & time off',
     'patient-history': 'Patient Summary',
+    'customer-profiles': 'Customer profiles',
     'wix-contacts': 'Historical Wix contacts',
     'wix-bookings': 'Historical Wix bookings',
     packages: 'Package tracking',
@@ -7917,6 +7922,7 @@ function AdminPortal({
       {activeTab === 'wix-contacts' && <WixContacts />}
       {activeTab === 'wix-bookings' && <WixBookings onViewBookings={() => setActiveTab('schedule')} />}
       {activeTab === 'packages' && <PackageTracking onViewBookings={() => setActiveTab('schedule')} />}
+      {activeTab === 'customer-profiles' && <CustomerProfiles onPrintReceipt={printIssuedReceipt} />}
 
       {activeTab === 'dashboard-users' && ['owner', 'branch_manager'].includes(dashboardUser.role) && (
         <section className="space-y-5">
@@ -10651,6 +10657,7 @@ function AdminPortal({
                 );
                 return booking ? (
                   <>
+                    {(booking.email || booking.phone) && ['owner', 'branch_manager', 'branch_receptionist'].includes(dashboardUser.role) && <CustomerMemoAlert key={`${booking.email || ''}|${booking.phone || ''}`} email={booking.email || ''} phone={booking.phone || ''} />}
                     {(booking.email || booking.phone) && booking.customerType === 'returning' && (
                       <CustomerSnapshot customerName={booking.customerName || ''} email={(booking.email || '').trim().toLowerCase()} phone={booking.phone || ''} onPrintReceipt={printIssuedReceipt} onBookAgain={() => bookAgain(booking)} />
                     )}

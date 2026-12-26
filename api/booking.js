@@ -13,6 +13,7 @@ import { createPackageStore, historicalPackageVisit, readPackageUsage, packageRe
 import { createBookingHistoryStore } from '../lib/booking-history.js';
 import { syncWixCalendarBatch } from '../lib/wix-calendar.js';
 import { searchBookingCustomers } from '../lib/customer-search.js';
+import { customerIdentity, customerProfileAccess, pastProfileVisits, ensureCustomerProfileTable } from '../lib/customer-profile.js';
 import { customerStatement, statementEmail, statementMimeMessage } from '../lib/customer-statement.js';
 import { customerTypeForBooking } from '../lib/customer-type.js';
 import { loyaltyCompanyDirectory } from '../lib/loyalty-companies.js';
@@ -244,6 +245,21 @@ const MARKETING_SENDER_EMAIL = 'mythaithaimassage@gmail.com';
 const BIGQUERY_PROJECT_ID = process.env.BIGQUERY_PROJECT_ID || process.env.GOOGLE_CLOUD_PROJECT || '';
 const BIGQUERY_DATASET_ID = process.env.BIGQUERY_DATASET || 'booking_system';
 const BIGQUERY_BOOKINGS_TABLE = process.env.BIGQUERY_BOOKINGS_TABLE || 'bookings';
+const BIGQUERY_CUSTOMER_PROFILES_TABLE = 'customer_profiles';
+
+let customerProfilesTablePromise;
+async function ensureCustomerProfiles(bigquery) {
+  await ensureBookingsTable(bigquery);
+  if (!customerProfilesTablePromise) {
+    customerProfilesTablePromise = ensureCustomerProfileTable(bigquery, BIGQUERY_DATASET_ID, BIGQUERY_CUSTOMER_PROFILES_TABLE)
+      .catch((error) => { customerProfilesTablePromise = null; throw error; });
+  }
+  await customerProfilesTablePromise;
+}
+
+function customerProfilesTableRef() {
+  return `\`${BIGQUERY_PROJECT_ID}.${BIGQUERY_DATASET_ID}.${BIGQUERY_CUSTOMER_PROFILES_TABLE}\``;
+}
 
 // Sentinel first row so every existing `rows[0]?.[0] === 'Booking ID' ? rows.slice(1) : rows`
 // header-detection check throughout this file keeps working unchanged.
@@ -5609,7 +5625,7 @@ export default async function handler(req, res) {
     const historyViews = ['booking-history-preview', 'clear-booking-history'];
     const wixCalendarViews = ['wix-calendar-sync'];
     const validGetViews = ['', 'calendar', 'patient-history', 'appointment-notes', 'business-profile', 'business-name', 'square-config', 'google-reviews', 'branches', 'services', 'therapists', 'staff-work-schedule', 'available-therapists', 'google-ads-report', 'loyalty-program', 'loyalty-dashboard', 'loyalty-eligibility', 'loyalty-gold-cards', 'loyalty-card', 'loyalty-card-booking', 'therapist-dashboard', 'therapist-session', 'unsubscribe', 'company-portal', 'company-join', 'find-booking', 'availability', 'unavailability', 'appointment-config-status', 'campaign-log', 'campaign-audience-options', 'review-request-audience', 'appointment-alerts-audience', 'confirm-attendance', 'therapist-accounts', 'wix-contacts', 'dashboard-users'];
-    if (req.method === 'GET' && !validGetViews.includes(view) && !['review-request-reply', 'customer-communications', 'booking-notifications', 'booking-activity', 'therapist-name-merge', 'customer-search', 'customer-statement', 'wix-contacts-import', 'wix-bookings-import', ...packageViews, ...historyViews, ...wixCalendarViews].includes(view)) {
+    if (req.method === 'GET' && !validGetViews.includes(view) && !['review-request-reply', 'customer-communications', 'booking-notifications', 'booking-activity', 'therapist-name-merge', 'customer-search', 'customer-statement', 'customer-profile', 'wix-contacts-import', 'wix-bookings-import', ...packageViews, ...historyViews, ...wixCalendarViews].includes(view)) {
       return res.status(404).json({ message: 'Unknown booking view' });
     }
     const ownerOnlyRequest =
@@ -5689,7 +5705,7 @@ export default async function handler(req, res) {
       if (!dashboardSession) return res.status(401).json({ message: 'Dashboard sign-in required' });
       if (!isSameOriginRequest(req)) return res.status(403).json({ message: 'Request origin is not allowed' });
     }
-    if (view === 'customer-search' || view === 'customer-statement' || view === 'customer-statement-email') {
+    if (view === 'customer-search' || view === 'customer-statement' || view === 'customer-statement-email' || view === 'customer-profile') {
       res.setHeader('Cache-Control', 'no-store');
       if (!dashboardSession) return res.status(401).json({ message: 'Dashboard sign-in required' });
       if ((req.method !== 'GET' || req.headers.origin) && !isSameOriginRequest(req)) {
@@ -6194,6 +6210,58 @@ export default async function handler(req, res) {
         });
       }
       return res.status(200).json(result);
+    }
+    if (view === 'customer-profile') {
+      if (!['owner', 'branch_manager', 'branch_receptionist'].includes(dashboardSession?.role)) {
+        return res.status(403).json({ message: 'A branch manager, receptionist or owner sign-in is required.' });
+      }
+      if (!['GET', 'POST'].includes(req.method)) return res.status(405).json({ message: 'Method Not Allowed' });
+      const source = req.method === 'POST' ? req.body : req.query;
+      const identity = customerIdentity(source);
+      const bigquery = getBigQueryClient();
+      const result = await bqFetchBookingRows(bigquery);
+      const rows = result.data.values || [];
+      const branches = await getDashboardBranchNames(sheets, dashboardSession);
+      if (!customerProfileAccess(rows, identity, branches)) return res.status(403).json({ message: 'This customer is outside your assigned branch access.' });
+      await ensureCustomerProfiles(bigquery);
+      if (req.method === 'POST') {
+        if (typeof source.note !== 'string' || source.note.length > 2000 || typeof source.active !== 'boolean' || typeof source.version !== 'string') {
+          return res.status(400).json({ message: 'Enter a memo of up to 2000 characters and choose whether it is active.' });
+        }
+        const note = source.note.trim();
+        if (source.active && !note) return res.status(400).json({ message: 'Enter a memo before activating it.' });
+        const version = crypto.randomUUID();
+        try {
+          await bigquery.query({
+            query: `BEGIN TRANSACTION;
+              ASSERT (SELECT COUNT(*) FROM ${customerProfilesTableRef()} WHERE identity = @identity) <= 1 AS 'Duplicate customer profiles';
+              ASSERT COALESCE((SELECT version FROM ${customerProfilesTableRef()} WHERE identity = @identity), '') = @expectedVersion AS 'Customer memo changed';
+              MERGE ${customerProfilesTableRef()} AS target USING (SELECT @identity AS identity) AS source
+              ON target.identity = source.identity
+              WHEN MATCHED THEN UPDATE SET note = @note, active = @active, version = @version, updated_at = @updatedAt, updated_by = @updatedBy
+              WHEN NOT MATCHED THEN INSERT (identity, note, active, version, updated_at, updated_by)
+                VALUES (@identity, @note, @active, @version, @updatedAt, @updatedBy);
+              COMMIT TRANSACTION;`,
+            params: { identity, note, active: source.active, version, expectedVersion: source.version, updatedAt: new Date().toISOString(), updatedBy: dashboardSession.email || '' },
+          });
+        } catch (error) {
+          if (String(error.message).includes('Customer memo changed')) return res.status(409).json({ message: 'The customer memo changed. Reload the profile before saving.' });
+          throw error;
+        }
+        return res.status(200).json({ note, active: source.active, version });
+      }
+      const [profiles] = await bigquery.query({
+        query: `SELECT note, active, version FROM ${customerProfilesTableRef()} WHERE identity = @identity LIMIT 2`,
+        params: { identity },
+      });
+      if (profiles.length > 1) throw new Error('Duplicate customer profiles require administrator attention.');
+      const profile = profiles[0];
+      const statement = customerStatement(rows, source, branches);
+      return res.status(200).json({
+        note: profile?.note || '', active: profile?.active === true, version: profile?.version || '',
+        visits: pastProfileVisits(statement.visits, CALENDAR_TIME_ZONE),
+        currentYear: Number(new Intl.DateTimeFormat('en-CA', { timeZone: CALENDAR_TIME_ZONE, year: 'numeric' }).format(new Date())),
+      });
     }
     if (view === 'customer-statement' || view === 'customer-statement-email') {
       const sending = view === 'customer-statement-email';

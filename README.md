@@ -479,6 +479,25 @@ rejected rather than silently overwriting another staff member's note. Notes
 are not added to Google Calendar event descriptions, customer emails, public
 booking lookup responses, or receipts. Keep medical information in patient notes.
 
+### Customer profiles
+
+Under **Manage → Customer profiles**, owners, branch managers and receptionists
+can search customers, view monthly past-visit counts across selected years, and
+see visit history and the available loyalty membership type. Cancelled and
+no-show appointments and future appointments are excluded from the frequency
+counts. Staff history is limited to assigned branches.
+
+An optional customer memo can be saved and enabled or disabled independently.
+Active memos appear to dashboard staff when a customer is selected in quick
+booking and when an appointment is opened, including online bookings. They are
+not shown to customers or therapists and are not added to emails, calendar
+events or receipts. Do not put medical information in these memos. Profiles use
+the customer's normalized email, or phone if no email is on file; a changed
+contact may therefore need a new memo. A branch staff member can access a
+customer's shared memo only if that customer has a booking in an assigned
+branch. The `customer_profiles` BigQuery table is created automatically and
+stores the memo, its active state and its last update.
+
 ### Dashboard language
 
 The **EN / ไทย** switch applies to the complete staff dashboard interface,

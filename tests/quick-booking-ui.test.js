@@ -24,6 +24,7 @@ const requireWithLocalization = (specifier) => {
     therapistIds: new Set(['1', '3', '4']), unavailableTherapists: availabilityIssues, loading: false, error: '',
   }) };
   if (specifier === './CustomerVisits') return { __esModule: true, default: () => null };
+  if (specifier === './CustomerMemoAlert') return { __esModule: true, default: () => null };
   return createRequire(import.meta.url)(specifier);
 };
 vm.runInNewContext(compiled, { exports: module.exports, require: requireWithLocalization });
@@ -101,6 +102,7 @@ function customerHarness(fetch, overrides = {}) {
         therapistIds: new Set(['1', '3', '4']), loading: false, error: '',
       }) };
       if (specifier === './CustomerVisits') return { __esModule: true, default: () => null };
+      if (specifier === './CustomerMemoAlert') return { __esModule: true, default: () => null };
       return createRequire(import.meta.url)(specifier);
     },
   });

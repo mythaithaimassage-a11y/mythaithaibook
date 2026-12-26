@@ -178,6 +178,7 @@ test('booking choices persist, skipped history writes nothing, and standalone hi
   const records = [];
   const activities = [];
   const customerSearches = [];
+  const customerProfiles = new Map();
   let customerSearchRows = [{ name: 'Existing Client', email: 'client@example.com', phone: '+1 (437) 898-7424' }];
   let customerMembershipRows = [];
   let failCustomerMembershipLookup = false;
@@ -189,6 +190,18 @@ test('booking choices persist, skipped history writes nothing, and standalone hi
   t.mock.method(BigQuery.prototype, 'query', async ({ query, params }) => {
     const dashboardAuthResult = handleDashboardChallengeQuery(query, params, dashboardChallenges);
     if (dashboardAuthResult) return dashboardAuthResult;
+    if (query.includes('customer_profiles')) {
+      if (query.startsWith('SELECT note, active, version')) {
+        const profile = customerProfiles.get(params.identity);
+        return [profile ? [profile] : []];
+      }
+      if (query.includes('MERGE')) {
+        const existing = customerProfiles.get(params.identity);
+        if ((existing?.version || '') !== params.expectedVersion) throw new Error('Customer memo changed');
+        customerProfiles.set(params.identity, { note: params.note, active: params.active, version: params.version });
+        return [[]];
+      }
+    }
     if (query.includes('appointment_config')) {
       if (query.startsWith('SELECT config_type, payload')) {
         configurationReads.push(params.config_type);
@@ -845,6 +858,35 @@ test('booking choices persist, skipped history writes nothing, and standalone hi
   assert.equal(records.at(-1).email, 'client@example.com');
   assert.equal(records.at(-1).phone, manual.contact);
   const bookingRecord = records.at(-1);
+  const profileContact = { email: bookingRecord.email, phone: bookingRecord.phone };
+  const initialProfile = await request('customer-profile', null, { method: 'GET', query: profileContact });
+  assert.equal(initialProfile.code, 200, JSON.stringify(initialProfile.data));
+  assert.equal(initialProfile.headers['Cache-Control'], 'no-store');
+  assert.equal(initialProfile.data.note, '');
+  const profileRequest = { ...profileContact, note: 'Free hot stone', active: true, version: '' };
+  const savedProfile = await request('customer-profile', profileRequest);
+  assert.equal(savedProfile.code, 200, JSON.stringify(savedProfile.data));
+  assert.equal(savedProfile.data.active, true);
+  assert.equal((await request('customer-profile', profileRequest)).code, 409);
+  assert.equal((await request('customer-profile', { ...profileRequest, note: 'x'.repeat(2001) })).code, 400);
+  assert.equal((await request('customer-profile', { ...profileRequest, note: '' })).code, 400);
+  assert.equal((await request('customer-profile', profileRequest, { origin: 'https://untrusted.example' })).code, 403);
+  assert.equal((await request('customer-profile', null, { method: 'GET', query: profileContact })).data.note, 'Free hot stone');
+  cookie = '';
+  const publicProfileLookup = await request('find-booking', null, { method: 'GET', query: { bookingId: bookingRecord.booking_id, email: bookingRecord.email } });
+  assert.equal(publicProfileLookup.code, 200);
+  assert.doesNotMatch(JSON.stringify(publicProfileLookup.data), /Free hot stone|customer.memo|customer_profiles/i);
+  cookie = receptionistCookie;
+  const disabledProfile = await request('customer-profile', { ...profileRequest, active: false, version: savedProfile.data.version });
+  assert.equal(disabledProfile.code, 200);
+  assert.equal((await request('customer-profile', null, { method: 'GET', query: profileContact })).data.active, false);
+  bookingRecord.branch_name = 'Unassigned Branch';
+  assert.equal((await request('customer-profile', null, { method: 'GET', query: profileContact })).code, 403);
+  assert.equal((await request('customer-profile', { ...profileRequest, version: disabledProfile.data.version })).code, 403);
+  bookingRecord.branch_name = 'Test Branch';
+  cookie = '';
+  assert.equal((await request('customer-profile', null, { method: 'GET', query: profileContact })).code, 401);
+  cookie = receptionistCookie;
   const noteRequest = { bookingId: bookingRecord.booking_id, note: 'Changed shared note', expectedNote: manual.bookingNote };
   const beforeEditTotal = bookingRecord.total;
   const beforeEditPaid = bookingRecord.paid_amount;

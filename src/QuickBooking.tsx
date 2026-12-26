@@ -5,6 +5,7 @@ import { dashboardAppointmentTimes, isSessionPackageService, type WeeklyBusiness
 import useTherapistAvailability from './useTherapistAvailability';
 import { validateBookingContact } from '../lib/booking-contact.js';
 import CustomerVisits, { type Visit } from './CustomerVisits';
+import CustomerMemoAlert from './CustomerMemoAlert';
 
 type Branch = { id: number; name: string; active?: boolean; businessHours?: WeeklyBusinessHours };
 type Service = { id: number; name: string; active?: boolean; isRmt?: boolean; duration?: number; price?: number };
@@ -279,6 +280,7 @@ export default function QuickBooking(props: Props) {
           <p className="font-bold">{membershipLabel(selectedCustomer.membershipPlan)}</p>
           {['gold', 'platinum'].includes(selectedCustomer.membershipPlan) && <p className="mt-1">{tr('Check eligibility before applying plan benefits.')}</p>}
         </div>}
+        {selectedCustomer && <CustomerMemoAlert key={`${selectedCustomer.email}|${selectedCustomer.phone}`} email={selectedCustomer.email} phone={selectedCustomer.phone} />}
         {lastVisit && <details open={historyOpen} onToggle={(event) => setHistoryOpen(event.currentTarget.open)} className="group overflow-hidden rounded-xl border border-emerald-200 bg-emerald-50 text-xs text-emerald-950 shadow-sm">
           <summary className="flex cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1 px-3.5 py-3">
             <span className="rounded-full bg-emerald-700 px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide text-white">{tr('Returning client')}</span>
