@@ -416,6 +416,28 @@ test('marketing offers a one-click audience for all opted-in customers in both l
   assert.doesNotMatch(thai, />Select all opted-in customers</);
 });
 
+test('marketing exposes loyalty tiers and configurable monthly frequency in both languages', () => {
+  const filters = {
+    membershipType: 'loyalty', branch: '', service: '', weekday: '', recurring: false, days: '', limit: '',
+    birthdayWindow: '', customerType: '', frequencyMin: '2', frequencyMode: 'average',
+    frequencyPeriod: 'custom', frequencyStart: '2024-01-15', frequencyEnd: '2024-02-20', allOptedIn: false,
+  };
+  const state = { campaignAudienceMode: 'manual', campaignManualFilters: filters };
+  const english = render('marketing', 'en', state);
+  assert.match(english, /All loyalty members/);
+  assert.match(english, />Gold<\/option>/);
+  assert.match(english, />Platinum<\/option>/);
+  assert.match(english, /Minimum in any calendar month/);
+  assert.match(english, /Average per calendar month/);
+  assert.match(english, /2024-01-15/);
+  assert.match(english, /2024-02-20/);
+  assert.match(english, /including partial months/);
+  const thai = render('marketing', 'th', state);
+  assert.match(thai, /สมาชิกสะสมคะแนนทั้งหมด/);
+  assert.match(thai, /ค่าเฉลี่ยต่อเดือนปฏิทิน/);
+  assert.doesNotMatch(thai, />Average per calendar month</);
+});
+
 test('expanded mobile calendar retains one permission-filtered navigation and menu inside its panel', () => {
   for (const [role, sections] of [['owner', 19], ['branch_manager', 6], ['branch_receptionist', 4]]) {
     const html = render('calendar', 'en', { compactCalendar: true, calendarFullscreen: true, mobileNavOpen: true }, {

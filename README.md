@@ -1404,10 +1404,12 @@ account must have Editor access to that spreadsheet.
 **Sales & reports** summarizes sales, collected payments, outstanding balances,
 appointments, tax estimates, and top services for a selectable date range.
 **Email marketing** includes an audience assistant, campaign previews,
-browser-local drafts, and Gmail campaign delivery to a maximum of 50 active,
-opted-in contacts per send. The Vercel function allows up to 60 seconds for a
-campaign batch. The assistant matches historical booking dates, branches, and
-services; historical bookings do not prove attendance.
+browser-local drafts, and Gmail campaign delivery without an app-level audience
+size limit. Gmail's own sending quotas still apply. The dashboard sends batches
+of up to 20 recipients; keep the page open until sending finishes. If sending
+stops or the page closes, check campaign history and server logs before retrying:
+the last batch may have been partly delivered. The assistant matches historical
+booking dates, branches, and services; historical bookings do not prove attendance.
 
 The audience can be built two ways. **Describe with Gemini** turns a free-text
 description ("gold members who come every Wednesday at Oakville Downtown") into
@@ -1418,7 +1420,21 @@ the Gemini request fails, the original offline keyword matcher is used instead.
 **Manual filters** builds the same audience from membership tier, branch,
 service, weekday (optionally regulars only), recent-visit window,
 most-recent-customer cap, past booking count (excluding cancellations and
-no-shows), and upcoming birthdays. The birthday audience query selects only
+no-shows), and upcoming birthdays. The membership selector includes all loyalty
+members and individual tiers such as Gold and Platinum. Loyalty enrollment does
+not grant marketing consent: only subscribed members are eligible, and the
+audience preview shows registered and opted-in loyalty totals.
+
+The monthly booking frequency filter supports a minimum count in any calendar
+month or an average per calendar month, with this month, last month, last 30
+days, or custom inclusive dates through today. Averages divide by every calendar
+month touched by the selected range, including partial and zero-booking months.
+It counts past bookings, excluding cancellations and no-shows, using the
+selected branch and service when provided; a booking today counts after its
+scheduled end. Booking history does not verify attendance. The chosen dates
+are fixed at audience preview and rechecked for each delivery batch.
+
+The birthday audience query selects only
 the patient-history email and date-of-birth columns, and runs only when a
 birthday filter is selected; birth dates and patient-history fields are never
 sent to Gemini. All manual filters run on your own data without AI.
@@ -1426,8 +1442,10 @@ The choices offered come from `GET /api/booking?view=campaign-audience-options`,
 which returns the branches, services, and membership tiers that actually occur
 in your records.
 
-The audience is always rebuilt from the live database at preview time **and**
-again at send time. Any marketing contact whose customer and patient records
+The recipient list and filters are captured at audience preview and checked
+against the live database before each batch. Customers who no longer match or
+have unsubscribed are skipped; newly matching customers are not added to that
+send. Any marketing contact whose customer and patient records
 have all been deleted — through Delete booking, Delete patient history, or
 Loyalty remove member — is removed from the marketing list and therefore cannot
 receive a campaign. Those deletion endpoints run the same sync immediately and
@@ -1456,12 +1474,17 @@ named branch, or the most recently active customers at a branch in the last 30
 days. Audience rules use recorded booking dates and do not infer appointment
 attendance.
 
-Every campaign send is logged with a unique campaign ID to the
+Use **Add first-name greeting** to replace an opening "Dear customer" or
+"Dear valued customer" greeting, or to add a greeting at the start. The
+`{{first_name}}` placeholder is replaced separately for each recipient; missing
+names use "customer". Drafts retain the placeholder.
+
+Each delivery batch is logged with a unique campaign ID to the
 `campaign_log`/`campaign_recipients` BigQuery tables (subject, preview,
 message, campaign goal, resolved audience description, and per-recipient send
 status), auto-created the same way as the bookings/Square-payments tables
 above. A **Campaign history** list in the Email marketing tab shows recent
-sends (date, subject, audience, sent/failed counts) pulled from BigQuery for
+batches (date, subject, audience, sent/failed counts) pulled from BigQuery for
 future reference/audit — this is a delivery log only; it does not affect
 future audience matching, which is always resolved live from Sheets/BigQuery
 at send time.

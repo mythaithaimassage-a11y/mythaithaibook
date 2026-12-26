@@ -3929,6 +3929,40 @@ function audienceFilterOptions(bookingRows) {
   };
 }
 
+function audienceFrequencyCriteria(input) {
+  if (input.frequencyMin === '' || input.frequencyMin === null || input.frequencyMin === undefined) return null;
+  const minimum = Number(input.frequencyMin);
+  if (!Number.isSafeInteger(minimum) || minimum < 1) {
+    throw new Error('Choose a positive whole number for minimum monthly bookings.');
+  }
+  const mode = String(input.frequencyMode || 'anyMonth');
+  if (!['anyMonth', 'average'].includes(mode)) throw new Error('Choose a valid monthly frequency calculation.');
+  const period = String(input.frequencyPeriod || 'custom');
+  let start = String(input.frequencyStart || '');
+  let end = String(input.frequencyEnd || '');
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
+    timeZone: CALENDAR_TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(new Date()).map((part) => [part.type, part.value]));
+  const today = Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day));
+  const dateString = (value) => new Date(value).toISOString().slice(0, 10);
+  if (period !== 'custom') {
+    if (period === 'last30') {
+      start = dateString(today - 29 * 86400000);
+      end = dateString(today);
+    } else if (period === 'thisMonth' || period === 'lastMonth') {
+      const month = Number(parts.month) - 1 - (period === 'lastMonth' ? 1 : 0);
+      start = dateString(Date.UTC(Number(parts.year), month, 1));
+      end = period === 'thisMonth' ? dateString(today) : dateString(Date.UTC(Number(parts.year), month + 1, 0));
+    } else {
+      throw new Error('Choose a valid monthly frequency date range.');
+    }
+  }
+  if (!isValidMembershipDate(start) || !isValidMembershipDate(end) || start > end || end > dateString(today)) {
+    throw new Error('Choose valid monthly booking dates ending no later than today.');
+  }
+  return { minimum, mode, start, end };
+}
+
 // Shared validation + human-readable summary for every audience source
 // (keyword parsing, Gemini matching and manual filters) so they all produce
 // exactly the same criteria shape.
@@ -3940,12 +3974,12 @@ function finalizeAudienceCriteria(input) {
   if (days !== null && (!Number.isFinite(days) || days < 1 || days > 365)) {
     throw new Error('Choose a recent-visit window between 1 and 365 days.');
   }
-  const limit = input.limit || null;
-  if (limit !== null && (!Number.isFinite(limit) || limit < 1 || limit > 50)) {
-    throw new Error('Choose between 1 and 50 most recent customers per campaign.');
+  const limit = input.limit ?? null;
+  if (limit !== null && (!Number.isSafeInteger(limit) || limit < 1)) {
+    throw new Error('Choose a positive whole number of most recent customers.');
   }
   const membershipType = input.membershipType === 'points' ? 'regular' : (input.membershipType || '');
-  if (membershipType && !AUDIENCE_MEMBERSHIP_TYPES.includes(membershipType)) {
+  if (membershipType && membershipType !== 'loyalty' && !AUDIENCE_MEMBERSHIP_TYPES.includes(membershipType)) {
     throw new Error(`Choose one of these membership types: ${AUDIENCE_MEMBERSHIP_TYPES.join(', ')}.`);
   }
   const branch = input.branch || '';
@@ -3959,7 +3993,8 @@ function finalizeAudienceCriteria(input) {
     throw new Error('Choose new or returning customers.');
   }
   const allOptedIn = Boolean(input.allOptedIn);
-  if (!weekdayEntry && !days && !branch && !service && !limit && !allOptedIn && !membershipType && !birthdayWindow && !customerType) {
+  const frequency = audienceFrequencyCriteria(input);
+  if (!weekdayEntry && !days && !branch && !service && !limit && !allOptedIn && !membershipType && !birthdayWindow && !customerType && !frequency) {
     throw new Error(input.emptyMessage || AUDIENCE_HELP_MESSAGE);
   }
   const recurring = Boolean(weekdayEntry && input.recurring);
@@ -3968,13 +4003,16 @@ function finalizeAudienceCriteria(input) {
   if (days) descriptions.push(`a booking in the last ${days} days`);
   if (branch) descriptions.push(`the ${branch} branch`);
   if (service) descriptions.push(`${service} appointments`);
-  if (membershipType) descriptions.push(`${membershipType} members`);
+  if (membershipType) descriptions.push(membershipType === 'loyalty' ? 'any loyalty membership' : `${membershipType} members`);
   if (birthdayWindow) descriptions.push(
     birthdayWindow === 'month' ? 'a birthday this month'
       : birthdayWindow === 'nextMonth' ? 'a birthday next month'
         : `a birthday in the next ${birthdayWindow} days`,
   );
   if (customerType) descriptions.push(customerType === 'new' ? 'one past booking' : 'two or more past bookings');
+  if (frequency) descriptions.push(
+    `${frequency.mode === 'average' ? 'an average of at least' : 'at least'} ${frequency.minimum} past bookings per calendar month${frequency.mode === 'anyMonth' ? ' in any month' : ''} from ${frequency.start} to ${frequency.end}`,
+  );
   if (allOptedIn && descriptions.length === 0) descriptions.push('all active opted-in subscribers');
   if (limit) descriptions.push(`the ${limit} most recently active customers`);
   return {
@@ -3988,6 +4026,11 @@ function finalizeAudienceCriteria(input) {
     membershipType,
     birthdayWindow,
     customerType,
+    frequencyMin: frequency?.minimum ?? null,
+    frequencyMode: frequency?.mode || '',
+    frequencyPeriod: frequency ? 'custom' : '',
+    frequencyStart: frequency?.start || '',
+    frequencyEnd: frequency?.end || '',
     limit,
     allOptedIn,
     description: `Opted-in customers with ${descriptions.join(' and ')}.`,
@@ -4018,11 +4061,11 @@ function parseAudienceQuery(query, bookingRows) {
     throw new Error('Please name one service so I can build a precise audience.');
   }
   const service = matchingServices[0] || '';
-  const countMatch = normalized.match(/\b(?:last|latest|most recent)\s+(\d{1,2})\s+(?:customers|clients|patients)\b/);
+  const countMatch = normalized.match(/\b(?:last|latest|most recent)\s+(\d+)\s+(?:customers|clients|patients)\b/);
   const limit = countMatch ? Number(countMatch[1]) : null;
   const allOptedIn = /\b(all|everyone|everybody)\b/.test(normalized) &&
     /\b(subscribers|opted[ -]?in|customers|clients|patients|contacts)\b/.test(normalized);
-  const membershipType = /\b(gold|silver|platinum|regular|points)\s+(?:membership\s+)?(?:members?|customers?)\b/.exec(normalized)?.[1] || '';
+  const membershipType = /\b(gold|silver|platinum|regular|points|loyalty)\s+(?:membership\s+)?(?:members?|customers?)\b/.exec(normalized)?.[1] || '';
   const birthdayWindow = /\bbirthdays?\b/.test(normalized)
     ? /\bthis month\b/.test(normalized) ? 'month'
       : /\bnext month\b/.test(normalized) ? 'nextMonth'
@@ -4081,6 +4124,7 @@ function buildManualAudienceCriteria(filters, bookingRows) {
       : birthdayWindow === 'nextMonth' ? 'birthday next month'
         : `birthday in next ${birthdayWindow} days`) : '',
     customerType ? (customerType === 'new' ? 'new customers with one past booking' : 'returning customers with two or more past bookings') : '',
+    input.frequencyMin ? `minimum ${input.frequencyMin} bookings per month` : '',
     limit ? `${limit} most recent` : '',
     input.allOptedIn ? 'all opted-in subscribers' : '',
   ].filter(Boolean);
@@ -4095,6 +4139,11 @@ function buildManualAudienceCriteria(filters, bookingRows) {
     membershipType,
     birthdayWindow,
     customerType,
+    frequencyMin: input.frequencyMin,
+    frequencyMode: input.frequencyMode,
+    frequencyPeriod: input.frequencyPeriod,
+    frequencyStart: input.frequencyStart,
+    frequencyEnd: input.frequencyEnd,
     limit,
     allOptedIn: Boolean(input.allOptedIn),
     emptyMessage: 'Choose at least one filter, or select “All active opted-in subscribers”.',
@@ -4115,7 +4164,7 @@ async function buildGeminiAudienceCriteria(query, bookingRows) {
     body: JSON.stringify({
       model: 'gemini-3.8-flash',
       store: false,
-      system_instruction: 'You convert a marketing audience description for a Thai massage clinic into structured filter values. Only use the branch and service names supplied in the vocabulary; leave a field empty when the description does not clearly ask for it. weekday must be empty or one of sunday, monday, tuesday, wednesday, thursday, friday, saturday. recurring is true only when the description implies repeat visits on that weekday. days is a recent-visit window between 1 and 365, or 0 when not requested. limit is the number of most recent customers between 1 and 50, or 0 when not requested. membershipType must be empty or one of regular, silver, gold, platinum. birthdayWindow must be empty, "7", "30", "month", or "nextMonth"; use month or nextMonth for birthdays in that calendar month and 7 or 30 for birthdays in the next stated number of days. customerType must be empty, "new", or "returning", based only on past booking count. allOptedIn is true only when the description asks for everyone or all subscribers. Set unsupported to true when the description asks for something these filters cannot express. Never invent branch or service names.',
+      system_instruction: 'You convert a marketing audience description for a Thai massage clinic into structured filter values. Only use the branch and service names supplied in the vocabulary; leave a field empty when the description does not clearly ask for it. weekday must be empty or one of sunday, monday, tuesday, wednesday, thursday, friday, saturday. recurring is true only when the description implies repeat visits on that weekday. days is a recent-visit window between 1 and 365, or 0 when not requested. limit is the requested number of most recent customers, or 0 when not requested. membershipType must be empty or one of loyalty (all loyalty members), regular, silver, gold, platinum. birthdayWindow must be empty, "7", "30", "month", or "nextMonth"; use month or nextMonth for birthdays in that calendar month and 7 or 30 for birthdays in the next stated number of days. customerType must be empty, "new", or "returning", based only on past booking count. allOptedIn is true only when the description asks for everyone or all subscribers. Set unsupported to true when the description asks for something these filters cannot express, including monthly booking frequency. Never invent branch or service names.',
       input: JSON.stringify({
         audienceDescription: String(query || '').slice(0, 300),
         vocabulary: { branches, services, membershipTypes: AUDIENCE_MEMBERSHIP_TYPES },
@@ -4330,9 +4379,9 @@ async function resolveMarketingAudience(sheets, bigquery, request) {
   const birthdayRows = criteria.birthdayWindow
     ? await bqMarketingBirthdayRowsGet(bigquery, sheets)
     : [];
-  const membershipByEmail = new Map(memberRows.map((row) => [
+  const membershipByEmail = new Map(memberRows.filter((row) => normalizeLoyaltyEmail(row[0])).map((row) => [
     normalizeLoyaltyEmail(row[0]),
-    String(row[5] || 'regular').toLowerCase(),
+    String(row[5] || 'regular').trim().toLowerCase(),
   ]));
   const now = new Date();
   const localDateParts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
@@ -4352,10 +4401,21 @@ async function resolveMarketingAudience(sheets, bigquery, request) {
     ? today - (criteria.days - 1) * 24 * 60 * 60 * 1000
     : null;
   const bookingsByEmail = new Map();
+  const frequencyBookingsByEmail = new Map();
   const bookingCountByEmail = new Map();
   for (const row of bookingRows) {
     const email = String(row[3] || '').trim().toLowerCase();
     const date = parseBookingDate(row[7]);
+    if (criteria.frequencyMin && email && date && !['cancelled', 'no show'].includes(String(row[24] || '').trim().toLowerCase())) {
+      const dateString = date.toISOString().slice(0, 10);
+      const bookingDay = Date.parse(`${dateString}T00:00:00Z`);
+      if (dateString >= criteria.frequencyStart && dateString <= criteria.frequencyEnd &&
+          (bookingDay < today || (bookingDay === today && isAppointmentCompleteByTime(row[7], row[8], row[12])))) {
+        const history = frequencyBookingsByEmail.get(email) || [];
+        history.push({ id: String(row[0] || ''), month: dateString.slice(0, 7), branch: String(row[4] || '').trim(), service: String(row[5] || '').trim() });
+        frequencyBookingsByEmail.set(email, history);
+      }
+    }
     if (!email || !date || date.getTime() > today) continue;
     const booking = {
       timestamp: date.getTime(),
@@ -4377,7 +4437,8 @@ async function resolveMarketingAudience(sheets, bigquery, request) {
   let recipients = activeContacts
     .map((row) => {
       const email = String(row[0] || '').trim().toLowerCase();
-      if (criteria.membershipType && membershipByEmail.get(email) !== criteria.membershipType) return null;
+      if (criteria.membershipType === 'loyalty' ? !membershipByEmail.has(email) :
+          criteria.membershipType && membershipByEmail.get(email) !== criteria.membershipType) return null;
       if (criteria.birthdayWindow && !birthdayEmails.has(email)) return null;
       const bookingCount = bookingCountByEmail.get(email) || 0;
       if (criteria.customerType === 'new' && bookingCount !== 1) return null;
@@ -4386,12 +4447,30 @@ async function resolveMarketingAudience(sheets, bigquery, request) {
       const matchedHistory = history.filter((booking) =>
         (!criteria.branch || booking.branch.toLowerCase() === criteria.branch.toLowerCase()) &&
         (!criteria.service || booking.service.toLowerCase() === criteria.service.toLowerCase()));
+      if (criteria.frequencyMin) {
+        const monthCounts = new Map();
+        const seen = new Set();
+        for (const booking of frequencyBookingsByEmail.get(email) || []) {
+          if ((criteria.branch && booking.branch.toLowerCase() !== criteria.branch.toLowerCase()) ||
+              (criteria.service && booking.service.toLowerCase() !== criteria.service.toLowerCase()) ||
+              (booking.id && seen.has(booking.id))) continue;
+          if (booking.id) seen.add(booking.id);
+          monthCounts.set(booking.month, (monthCounts.get(booking.month) || 0) + 1);
+        }
+        const startMonth = Number(criteria.frequencyStart.slice(0, 4)) * 12 + Number(criteria.frequencyStart.slice(5, 7));
+        const endMonth = Number(criteria.frequencyEnd.slice(0, 4)) * 12 + Number(criteria.frequencyEnd.slice(5, 7));
+        const counts = [...monthCounts.values()];
+        const matches = criteria.frequencyMode === 'average'
+          ? counts.reduce((sum, count) => sum + count, 0) >= criteria.frequencyMin * (endMonth - startMonth + 1)
+          : counts.some((count) => count >= criteria.frequencyMin);
+        if (!matches) return null;
+      }
       if (criteria.weekday !== null) {
         const visits = matchedHistory.filter((booking) => booking.weekday === criteria.weekday);
         if (visits.length < (criteria.recurring ? 2 : 1)) return null;
       }
       if (cutoff !== null && !matchedHistory.some((booking) => booking.timestamp >= cutoff)) return null;
-      if ((criteria.branch || criteria.service) && !matchedHistory.length) return null;
+      if ((criteria.branch || criteria.service) && !matchedHistory.length && !criteria.frequencyMin) return null;
       return {
         email,
         name: String(row[1] || '').trim(),
@@ -4412,6 +4491,8 @@ async function resolveMarketingAudience(sheets, bigquery, request) {
     criteria,
     recipients,
     subscriberCount: new Set(activeContacts.map((row) => String(row[0] || '').trim().toLowerCase())).size,
+    loyaltyMemberCount: membershipByEmail.size,
+    loyaltySubscriberCount: new Set(activeContacts.map((row) => String(row[0] || '').trim().toLowerCase()).filter((email) => membershipByEmail.has(email))).size,
     removedContacts,
   };
 }
@@ -4531,11 +4612,13 @@ async function sendMarketingEmail(gmail, campaign, recipient, businessProfile, u
   }
   const subject = String(campaign.subject || '').trim();
   const preview = String(campaign.preview || '').trim();
-  const message = String(campaign.message || '').trim()
+  const template = String(campaign.message || '').trim();
+  const message = template
+    .replace(/{{\s*first_name\s*}}/gi, () => String(recipient.name || '').trim().split(/\s+/)[0] || 'customer')
     .replace(/{{\s*name\s*}}/gi, recipient.name || 'there');
   if (!subject || subject.length > 180 || /[\r\n]/.test(subject)) throw new Error('Enter a subject line of 1-180 characters');
   if (preview.length > 200) throw new Error('Preview text must be 200 characters or fewer');
-  if (!message || message.length > 5000) throw new Error('Enter a campaign message of 1-5000 characters');
+  if (!template || template.length > 5000) throw new Error('Enter a campaign message of 1-5000 characters');
   const safeSubject = `=?UTF-8?B?${Buffer.from(subject).toString('base64')}?=`;
   const safeName = String(businessProfile.businessName || 'MY THAI THAI').replace(/[\r\n"]/g, '');
   const text = [
@@ -8925,19 +9008,14 @@ export default async function handler(req, res) {
 
     if (req.method === 'GET' && view === 'campaign-audience-options') {
       const bigquery = getBigQueryClient();
-      const [bookingResult, membersResult] = await Promise.all([
-        bqFetchBookingRows(bigquery),
-        bqLoyaltyValuesGet('LoyaltyMembers!A:J'),
-      ]);
+      const bookingResult = await bqFetchBookingRows(bigquery);
       const allRows = bookingResult.data.values || [];
       const bookingRows = allRows[0]?.[0] === 'Booking ID' ? allRows.slice(1) : allRows;
-      const memberRows = (membersResult.data.values || []).slice(1);
       const options = audienceFilterOptions(bookingRows);
-      const usedTiers = new Set(memberRows.map((row) => String(row[5] || 'regular').toLowerCase()));
       return res.status(200).json({
         branches: options.branches,
         services: options.services,
-        membershipTypes: options.membershipTypes.filter((tier) => usedTiers.has(tier)),
+        membershipTypes: options.membershipTypes,
         weekdays: options.weekdays,
         geminiReady: Boolean(GEMINI_API_KEY),
         geminiBlockReason: GEMINI_API_KEY
@@ -8955,7 +9033,15 @@ export default async function handler(req, res) {
         description: audience.criteria.description,
         count: audience.recipients.length,
         subscriberCount: audience.subscriberCount,
+        loyaltyMemberCount: audience.loyaltyMemberCount,
+        loyaltySubscriberCount: audience.loyaltySubscriberCount,
         sampleNames: audience.recipients.slice(0, 3).map((recipient) => recipient.name || 'Subscriber'),
+        sampleFirstName: audience.recipients[0]?.name.trim().split(/\s+/)[0] || 'customer',
+        recipientEmails: audience.recipients.map((recipient) => recipient.email),
+        resolvedFilters: {
+          ...audience.criteria,
+          weekday: WEEKDAYS.find(([, index]) => index === audience.criteria.weekday)?.[0] || '',
+        },
         senderEmail: MARKETING_SENDER_EMAIL,
         audienceMode: audience.criteria.source,
         removedContacts: audience.removedContacts,
@@ -8995,14 +9081,18 @@ export default async function handler(req, res) {
       if (campaign.preview.length > 200 || !campaign.message || campaign.message.length > 5000) {
         return res.status(400).json({ message: 'Preview text must be 200 characters or fewer and the message must be 1-5000 characters.' });
       }
+      const requestedEmails = req.body?.recipientEmails;
+      if (!Array.isArray(requestedEmails) || requestedEmails.length < 1 || requestedEmails.length > 20 ||
+          requestedEmails.some((email) => typeof email !== 'string' || !/^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(email) || email !== email.toLowerCase()) ||
+          new Set(requestedEmails).size !== requestedEmails.length) {
+        return res.status(400).json({ message: 'Select between 1 and 20 distinct recipients for this delivery batch.' });
+      }
       const bigquery = getBigQueryClient();
       const audience = await resolveMarketingAudience(sheets, bigquery, readAudienceRequest(req.body));
-      if (audience.recipients.length === 0) {
-        return res.status(409).json({ message: 'This audience has no active, opted-in recipients.' });
-      }
-      if (audience.recipients.length > 50) {
-        return res.status(409).json({ message: `This audience has ${audience.recipients.length} subscribers. Campaigns are limited to 50 recipients; narrow the audience in chat and try again.` });
-      }
+      const selectedEmails = new Set(requestedEmails);
+      const recipients = audience.recipients.filter((recipient) => selectedEmails.has(recipient.email));
+      const skipped = requestedEmails.length - recipients.length;
+      if (!recipients.length) return res.status(200).json({ sent: 0, failed: 0, skipped, audienceCount: requestedEmails.length });
       const businessProfile = await getBusinessProfile(sheets);
       const sendBlockReason = getCampaignSendBlockReason(businessProfile);
       if (sendBlockReason) return res.status(409).json({ message: sendBlockReason });
@@ -9010,7 +9100,7 @@ export default async function handler(req, res) {
       const results = { sent: 0, failed: 0 };
       const deliveryLog = [];
       const sentAt = new Date().toISOString();
-      for (const recipient of audience.recipients) {
+      for (const recipient of recipients) {
         try {
           const unsubscribeUrl = getCampaignUnsubscribeUrl(req, recipient.token);
           await sendMarketingEmail(gmail, campaign, recipient, businessProfile, unsubscribeUrl);
@@ -9020,11 +9110,13 @@ export default async function handler(req, res) {
           results.failed += 1;
           deliveryLog.push({ email: recipient.email, name: recipient.name, deliveryStatus: 'FAILED', sentAt });
           console.error('Marketing campaign delivery failed:', error.message || error);
+          break;
         }
       }
       // Every send is logged to BigQuery with a campaign ID for future reference/audit,
       // even if the logging itself fails — a logging error must never block delivery results.
       const campaignId = crypto.randomUUID();
+      let logWarning = '';
       try {
         await bqLogCampaignSend(bigquery, campaignId, {
           sentAt,
@@ -9035,7 +9127,7 @@ export default async function handler(req, res) {
           goal: String(req.body?.goal || ''),
           audienceQuery: audience.criteria.query,
           audienceDescription: audience.criteria.description,
-          recipientCount: audience.recipients.length,
+          recipientCount: deliveryLog.length,
           sentCount: results.sent,
           failedCount: results.failed,
           status: results.failed === 0 ? 'SENT' : (results.sent === 0 ? 'FAILED' : 'PARTIAL'),
@@ -9043,11 +9135,15 @@ export default async function handler(req, res) {
         await bqLogCampaignRecipients(bigquery, campaignId, deliveryLog);
       } catch (error) {
         console.error('Campaign log write to BigQuery failed:', error.message || error);
+        logWarning = 'Campaign history could not be saved for this batch. Check server logs before retrying.';
       }
       return res.status(200).json({
         ...results,
         campaignId,
-        audienceCount: audience.recipients.length,
+        logWarning,
+        skipped,
+        unattempted: recipients.length - deliveryLog.length,
+        audienceCount: requestedEmails.length,
         description: audience.criteria.description,
       });
     }

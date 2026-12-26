@@ -5270,11 +5270,25 @@ function AdminPortal({
     limit: '',
     birthdayWindow: '',
     customerType: '',
+    frequencyMin: '',
+    frequencyMode: 'anyMonth',
+    frequencyPeriod: 'thisMonth',
+    frequencyStart: '',
+    frequencyEnd: '',
     allOptedIn: false,
   });
   const [isBuildingCampaignAudience, setIsBuildingCampaignAudience] = useState(false);
   const [isGeneratingCampaignCopy, setIsGeneratingCampaignCopy] = useState(false);
   const [isSendingCampaign, setIsSendingCampaign] = useState(false);
+  useEffect(() => {
+    if (!isSendingCampaign) return;
+    const warnBeforeLeaving = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warnBeforeLeaving);
+    return () => window.removeEventListener('beforeunload', warnBeforeLeaving);
+  }, [isSendingCampaign]);
   const [campaignDrafts, setCampaignDrafts] = useState(() => {
     try {
       return JSON.parse(localStorage.getItem('medbook_email_campaign_drafts') || '[]');
@@ -6970,6 +6984,7 @@ function AdminPortal({
       filters.weekday ? `${filters.recurring ? 'every ' : ''}${filters.weekday}` : '',
       filters.days ? `booked in the last ${filters.days} days` : '',
       filters.limit ? `${filters.limit} most recent` : '',
+      filters.frequencyMin ? `at least ${filters.frequencyMin} bookings per month` : '',
     ].filter(Boolean);
     return parts.length ? `Manual filters: ${parts.join(', ')}` : 'Manual filters';
   };
@@ -7074,7 +7089,7 @@ function AdminPortal({
   };
 
   const sendCampaign = async () => {
-    if (isBuildingCampaignAudience || isSendingCampaign || !campaignAudience || !campaignAudience.sendReady || campaignAudience.count < 1 || campaignAudience.count > 50) return;
+    if (isBuildingCampaignAudience || isSendingCampaign || !campaignAudience || !campaignAudience.sendReady || campaignAudience.count < 1) return;
     if (!campaignSubject.trim() || !campaignMessage.trim()) {
       setCampaignError('Add a subject and message before sending.');
       return;
@@ -7086,32 +7101,53 @@ function AdminPortal({
     setIsSendingCampaign(true);
     setCampaignError('');
     setCampaignNotice('');
+    let sent = 0;
+    let skipped = 0;
+    let processed = 0;
+    let batchStarted = false;
     try {
-      const response = await fetch('/api/booking?view=campaign-send', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          query: campaignAudience.query,
-          mode: campaignAudience.mode || 'assistant',
-          filters: campaignAudience.filters || null,
-          subject: campaignSubject,
-          preview: campaignPreview,
-          message: campaignMessage,
-          goal: campaignGoal,
-        }),
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.message || `Server returned status ${response.status}`);
-      setCampaignNotice(message("Campaign sent to {value0} of {value1} opted-in recipients.{value2}", { value0: data.sent, value1: data.audienceCount, value2: data.failed ? message(" {value0} message{value1} failed; check server logs before retrying to avoid duplicate emails.", { value0: data.failed, value1: data.failed === 1 ? '' : message("s") }) : '' }));
+      const emails = campaignAudience.recipientEmails;
+      if (!Array.isArray(emails) || emails.length !== campaignAudience.count) {
+        throw new Error('Refresh the audience before sending this campaign.');
+      }
+      for (let offset = 0; offset < emails.length; offset += 20) {
+        setCampaignNotice(message("Sending campaign: {value0} of {value1} recipients processed. Keep this page open.", { value0: processed, value1: emails.length }));
+        batchStarted = true;
+        const response = await fetch('/api/booking?view=campaign-send', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mode: 'manual',
+            filters: campaignAudience.resolvedFilters,
+            recipientEmails: emails.slice(offset, offset + 20),
+            subject: campaignSubject,
+            preview: campaignPreview,
+            message: campaignMessage,
+            goal: campaignGoal,
+          }),
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.message || `Server returned status ${response.status}`);
+        batchStarted = false;
+        sent += data.sent;
+        skipped += data.skipped;
+        processed += data.sent + data.failed + data.skipped;
+        if (data.failed || data.logWarning) {
+          throw new Error(data.logWarning || 'A campaign email failed. Sending stopped; check campaign history and server logs before retrying.');
+        }
+      }
+      setCampaignNotice(message("Campaign complete: {value0} sent, {value1} skipped because they no longer matched or were unsubscribed.", { value0: sent, value1: skipped }));
       setCampaignAudience(null);
-      if (data.failed) setCampaignError('Some campaign emails failed to send. Do not resend until you have checked which messages were delivered.');
       setCampaignConversation((current) => [...current, {
         role: 'assistant',
-        text: message("Campaign delivery finished: {value0} sent and {value1} failed.", { value0: data.sent, value1: data.failed }),
+        text: message("Campaign complete: {value0} sent, {value1} skipped because they no longer matched or were unsubscribed.", { value0: sent, value1: skipped }),
       }]);
       loadCampaignHistory();
     } catch (error) {
-      setCampaignError(error.message || 'Unable to send campaign');
+      setCampaignNotice(message("Campaign stopped: {value0} confirmed sent, {value1} skipped, {value2} processed.", { value0: sent, value1: skipped, value2: processed }));
+      setCampaignError(`${error.message || 'Unable to send campaign'} ${batchStarted ? message('The last batch may have been partly delivered.') : ''} ${message('Check campaign history and server logs before retrying to avoid duplicate emails.')}`);
+      setCampaignAudience(null);
+      loadCampaignHistory();
     } finally {
       setIsSendingCampaign(false);
     }
@@ -10025,7 +10061,7 @@ function AdminPortal({
             <button
               type="button"
               onClick={() => {
-                const filters = { membershipType: '', branch: '', service: '', weekday: '', recurring: false, days: '', limit: '', birthdayWindow: '', customerType: '', allOptedIn: true };
+                const filters = { membershipType: '', branch: '', service: '', weekday: '', recurring: false, days: '', limit: '', birthdayWindow: '', customerType: '', frequencyMin: '', frequencyMode: 'anyMonth', frequencyPeriod: 'thisMonth', frequencyStart: '', frequencyEnd: '', allOptedIn: true };
                 setCampaignManualFilters(filters);
                 setCampaignAudienceMode('manual');
                 void findCampaignAudienceManually(filters);
@@ -10060,8 +10096,9 @@ function AdminPortal({
               <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                 <label className="block"><span className="mb-1.5 block text-xs font-semibold text-slate-700">{tr("Membership")}</span>
                   <select value={campaignManualFilters.membershipType} onChange={(event) => setCampaignManualFilters((current) => ({ ...current, membershipType: event.target.value }))} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-emerald-700 focus:ring-4 focus:ring-emerald-100">
-                    <option value="">{tr("Any membership")}</option>
-                    {(campaignAudienceOptions?.membershipTypes || []).map((tier) => <option key={tier} value={tier}>{tr(tier.charAt(0).toUpperCase() + tier.slice(1))}</option>)}
+                    <option value="">{tr("Any customer (membership not required)")}</option>
+                    <option value="loyalty">{tr("All loyalty members")}</option>
+                    {(campaignAudienceOptions?.membershipTypes || ['regular', 'silver', 'gold', 'platinum']).map((tier) => <option key={tier} value={tier}>{tr(tier.charAt(0).toUpperCase() + tier.slice(1))}</option>)}
                   </select>
                 </label>
                 <label className="block"><span className="mb-1.5 block text-xs font-semibold text-slate-700">{tr("Branch")}</span>
@@ -10086,7 +10123,7 @@ function AdminPortal({
                   <input type="number" min={1} max={365} value={campaignManualFilters.days} onChange={(event) => setCampaignManualFilters((current) => ({ ...current, days: event.target.value }))} placeholder={tr("e.g. 30")} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-emerald-700 focus:ring-4 focus:ring-emerald-100" />
                 </label>
                 <label className="block"><span className="mb-1.5 block text-xs font-semibold text-slate-700">{tr("Most recent customers")}</span>
-                  <input type="number" min={1} max={50} value={campaignManualFilters.limit} onChange={(event) => setCampaignManualFilters((current) => ({ ...current, limit: event.target.value }))} placeholder={tr("e.g. 20")} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-emerald-700 focus:ring-4 focus:ring-emerald-100" />
+                  <input type="number" min={1} value={campaignManualFilters.limit} onChange={(event) => setCampaignManualFilters((current) => ({ ...current, limit: event.target.value }))} placeholder={tr("e.g. 20")} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-emerald-700 focus:ring-4 focus:ring-emerald-100" />
                 </label>
                 <label className="block"><span className="mb-1.5 block text-xs font-semibold text-slate-700">{tr("Birthday")}</span>
                   <select value={campaignManualFilters.birthdayWindow} onChange={(event) => setCampaignManualFilters((current) => ({ ...current, birthdayWindow: event.target.value }))} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-emerald-700 focus:ring-4 focus:ring-emerald-100">
@@ -10104,7 +10141,31 @@ function AdminPortal({
                     <option value="returning">{tr("Returning (2+ past bookings)")}</option>
                   </select>
                 </label>
+                <label className="block"><span className="mb-1.5 block text-xs font-semibold text-slate-700">{tr("Minimum bookings per month")}</span>
+                  <input type="number" min={1} step={1} value={campaignManualFilters.frequencyMin} onChange={(event) => setCampaignManualFilters((current) => ({ ...current, frequencyMin: event.target.value }))} placeholder={tr("Any frequency")} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-emerald-700 focus:ring-4 focus:ring-emerald-100" />
+                </label>
+                {campaignManualFilters.frequencyMin && <>
+                  <label className="block"><span className="mb-1.5 block text-xs font-semibold text-slate-700">{tr("Monthly frequency calculation")}</span>
+                    <select value={campaignManualFilters.frequencyMode} onChange={(event) => setCampaignManualFilters((current) => ({ ...current, frequencyMode: event.target.value }))} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-emerald-700 focus:ring-4 focus:ring-emerald-100">
+                      <option value="anyMonth">{tr("Minimum in any calendar month")}</option>
+                      <option value="average">{tr("Average per calendar month")}</option>
+                    </select>
+                  </label>
+                  <label className="block"><span className="mb-1.5 block text-xs font-semibold text-slate-700">{tr("Monthly frequency date range")}</span>
+                    <select value={campaignManualFilters.frequencyPeriod} onChange={(event) => setCampaignManualFilters((current) => ({ ...current, frequencyPeriod: event.target.value }))} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm outline-none focus:border-emerald-700 focus:ring-4 focus:ring-emerald-100">
+                      <option value="thisMonth">{tr("This month through today")}</option>
+                      <option value="lastMonth">{tr("Previous calendar month")}</option>
+                      <option value="last30">{tr("Last 30 days")}</option>
+                      <option value="custom">{tr("Custom date range")}</option>
+                    </select>
+                  </label>
+                  {campaignManualFilters.frequencyPeriod === 'custom' && <>
+                    <label className="block"><span className="mb-1.5 block text-xs font-semibold text-slate-700">{tr("Start date")}</span><input type="date" required value={campaignManualFilters.frequencyStart} onChange={(event) => setCampaignManualFilters((current) => ({ ...current, frequencyStart: event.target.value }))} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm" /></label>
+                    <label className="block"><span className="mb-1.5 block text-xs font-semibold text-slate-700">{tr("End date")}</span><input type="date" required value={campaignManualFilters.frequencyEnd} onChange={(event) => setCampaignManualFilters((current) => ({ ...current, frequencyEnd: event.target.value }))} className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm" /></label>
+                  </>}
+                </>}
               </div>
+              {campaignManualFilters.frequencyMin && <p className="mt-3 text-xs leading-5 text-slate-500">{tr("Counts past bookings in the selected date range, excluding cancellations and no-shows. Attendance is not verified. Each calendar month touched by the range counts as one month in the average, including partial months.")}</p>}
               <div className="mt-3 flex flex-wrap items-center gap-4">
                 <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700"><input type="checkbox" checked={campaignManualFilters.recurring} disabled={!campaignManualFilters.weekday} onChange={(event) => setCampaignManualFilters((current) => ({ ...current, recurring: event.target.checked }))} className="h-4 w-4 rounded border-slate-300" />{tr("Only regulars (two or more visits that weekday)")}</label>
                 <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700"><input type="checkbox" checked={campaignManualFilters.allOptedIn} onChange={(event) => setCampaignManualFilters((current) => ({ ...current, allOptedIn: event.target.checked }))} className="h-4 w-4 rounded border-slate-300" />{tr("All active opted-in subscribers")}</label>
@@ -10112,7 +10173,7 @@ function AdminPortal({
               <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
                 <p className="text-[10px] leading-4 text-slate-500">{tr("Manual filters run entirely on your own data — nothing is sent to an AI service.")} {tr("Birthday filtering uses date of birth only when selected; birth dates are never sent to AI.")}</p>
                 <div className="flex gap-2">
-                  <button type="button" onClick={() => setCampaignManualFilters({ membershipType: '', branch: '', service: '', weekday: '', recurring: false, days: '', limit: '', birthdayWindow: '', customerType: '', allOptedIn: false })} disabled={isBuildingCampaignAudience || isSendingCampaign} className="rounded-xl border border-slate-200 px-4 py-2.5 text-xs font-bold text-slate-600 hover:border-emerald-300 hover:bg-emerald-50 disabled:opacity-50">{tr("Clear filters")}</button>
+                  <button type="button" onClick={() => setCampaignManualFilters({ membershipType: '', branch: '', service: '', weekday: '', recurring: false, days: '', limit: '', birthdayWindow: '', customerType: '', frequencyMin: '', frequencyMode: 'anyMonth', frequencyPeriod: 'thisMonth', frequencyStart: '', frequencyEnd: '', allOptedIn: false })} disabled={isBuildingCampaignAudience || isSendingCampaign} className="rounded-xl border border-slate-200 px-4 py-2.5 text-xs font-bold text-slate-600 hover:border-emerald-300 hover:bg-emerald-50 disabled:opacity-50">{tr("Clear filters")}</button>
                   <button type="submit" disabled={isBuildingCampaignAudience || isSendingCampaign} className="rounded-xl bg-emerald-950 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-800 disabled:opacity-50">{isBuildingCampaignAudience ? tr("Matching…") : tr("Find audience")}</button>
                 </div>
               </div>
@@ -10120,11 +10181,12 @@ function AdminPortal({
             {campaignAudience && <div className="mt-4 rounded-xl border border-slate-200 bg-white p-4">
               <p className="text-sm font-bold text-slate-900">{tr(campaignAudience.description)}</p>
               <p className="mt-1 text-xs text-slate-500">{campaignAudience.count ? tr("Examples: {value0}", { value0: campaignAudience.sampleNames.join(', ') }) : campaignAudience.subscriberCount ? tr("No opted-in subscribers match that description yet.") : tr("There are no opted-in subscribers yet. New customers can choose marketing emails in the booking form.")}</p>
+              {campaignAudience.resolvedFilters?.membershipType && <p className="mt-2 text-xs text-slate-600">{tr("Loyalty members: {value0} registered; {value1} opted in to marketing. Other filters may further reduce matches.", { value0: campaignAudience.loyaltyMemberCount, value1: campaignAudience.loyaltySubscriberCount })}</p>}
               {campaignAudience.count < campaignAudience.subscriberCount && campaignAudience.subscriberCount > 0 && <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900">{tr("This filter matches")} {campaignAudience.count} {tr("of")} {campaignAudience.subscriberCount} {tr("active opted-in subscribers. A branch, weekday, or date filter requires a matching booking in the history. Choose “All active opted-in subscribers” above to include everyone.")}</p>}
               {campaignAudience.removedContacts?.length > 0 && <p className="mt-2 rounded-lg bg-slate-100 px-3 py-2 text-xs leading-5 text-slate-600">{campaignAudience.removedContacts.length} {tr("contact")}{campaignAudience.removedContacts.length === 1 ? '' : tr("s")} {tr("with no remaining customer records")} {campaignAudience.removedContacts.length === 1 ? tr("was") : tr("were")} {tr("removed from the marketing list.")}</p>}
               {!campaignAudience.sendReady && <p className="mt-2 text-xs font-semibold text-amber-800">{tr(campaignAudience.sendBlockReason)}</p>}
-              {campaignAudience.count > 50 && <p className="mt-2 text-xs font-semibold text-amber-800">{tr("Campaigns are limited to 50 recipients per send. Narrow this group before sending.")}</p>}
-              <p className="mt-2 text-[10px] leading-4 text-slate-400">{tr("Audience matching uses historical booking dates, not verified attendance or visit frequency.")}</p>
+              <p className="mt-2 text-xs text-amber-800">{tr("Campaigns send in batches while this page stays open. Gmail sending limits still apply.")}</p>
+              <p className="mt-2 text-[10px] leading-4 text-slate-400">{tr("Audience matching uses historical booking dates; attendance is not verified.")}</p>
             </div>}
           </section>
           <div className="grid gap-5 xl:grid-cols-[minmax(0,1.2fr)_minmax(300px,0.8fr)]">
@@ -10141,11 +10203,24 @@ function AdminPortal({
               <label className="block"><span className="mb-1.5 block text-xs font-semibold text-slate-700">{tr("Subject line")}</span><input maxLength={180} required value={campaignSubject} onChange={(event) => setCampaignSubject(event.target.value)} placeholder={tr("A little time for yourself…")} className="w-full rounded-xl border border-slate-200 px-3.5 py-3 text-sm outline-none focus:border-emerald-700 focus:ring-4 focus:ring-emerald-100" /></label>
               <label className="block"><span className="mb-1.5 block text-xs font-semibold text-slate-700">{tr("Preview text")}</span><input maxLength={200} value={campaignPreview} onChange={(event) => setCampaignPreview(event.target.value)} placeholder={tr("A short summary shown in the inbox")} className="w-full rounded-xl border border-slate-200 px-3.5 py-3 text-sm outline-none focus:border-emerald-700 focus:ring-4 focus:ring-emerald-100" /></label>
               <label className="block"><span className="mb-1.5 block text-xs font-semibold text-slate-700">{tr("Message")}</span><textarea required rows={8} maxLength={5000} value={campaignMessage} onChange={(event) => setCampaignMessage(event.target.value)} placeholder={tr("Write a helpful, considerate message for your subscribers…")} className="w-full resize-y rounded-xl border border-slate-200 px-3.5 py-3 text-sm leading-6 outline-none focus:border-emerald-700 focus:ring-4 focus:ring-emerald-100" /></label>
+              <button type="button" disabled={isSendingCampaign} onClick={() => {
+                if (/{{\s*first_name\s*}}/i.test(campaignMessage)) return;
+                const greeting = 'Dear {{first_name}},';
+                const next = /^\s*dear\s+(?:valued\s+)?customer\s*[,!]?\s*(?:\r?\n|$)/i.test(campaignMessage)
+                  ? campaignMessage.replace(/^\s*dear\s+(?:valued\s+)?customer\s*[,!]?[^\S\r\n]*/i, greeting)
+                  : `${greeting}\n\n${campaignMessage}`;
+                if (next.length > 5000) {
+                  setCampaignError('Shorten the message before adding a first-name greeting.');
+                  return;
+                }
+                setCampaignMessage(next);
+              }} className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">{tr("Add first-name greeting")}</button>
+              <p className="text-xs text-slate-500">{tr("Each recipient sees their first name; if it is missing, the greeting uses “customer”.")}</p>
               <div className="flex flex-wrap justify-between gap-3 border-t border-slate-100 pt-4">
                 <span className="self-center text-[11px] text-slate-400">{campaignMessage.length}{tr("/5000 characters")}</span>
                 <div className="flex flex-wrap gap-2">
                   <button type="submit" className="inline-flex items-center gap-2 rounded-xl border border-slate-200 px-4 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50"><Check className="h-4 w-4" />{tr("Save draft")}</button>
-                  <button type="button" onClick={sendCampaign} disabled={isSendingCampaign || isBuildingCampaignAudience || !campaignAudience?.sendReady || !campaignAudience?.count || campaignAudience.count > 50 || !campaignSubject.trim() || !campaignMessage.trim()} className="inline-flex items-center gap-2 rounded-xl bg-emerald-950 px-4 py-2.5 text-xs font-bold text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-45"><Mail className="h-4 w-4" />{isSendingCampaign ? tr("Sending…") : tr("Send to {value0}", { value0: campaignAudience?.count || 0 })}</button>
+                  <button type="button" onClick={sendCampaign} disabled={isSendingCampaign || isBuildingCampaignAudience || !campaignAudience?.sendReady || !campaignAudience?.count || !campaignSubject.trim() || !campaignMessage.trim()} className="inline-flex items-center gap-2 rounded-xl bg-emerald-950 px-4 py-2.5 text-xs font-bold text-white transition hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-45"><Mail className="h-4 w-4" />{isSendingCampaign ? tr("Sending…") : tr("Send to {value0}", { value0: campaignAudience?.count || 0 })}</button>
                 </div>
               </div>
             </form>
@@ -10153,7 +10228,7 @@ function AdminPortal({
               <div className="mb-4 flex items-center gap-2"><Eye className="h-4 w-4 text-slate-500" /><h3 className="font-bold text-slate-900">{tr("Email preview")}</h3></div>
               <div className="overflow-hidden rounded-xl border border-slate-200">
                 <div className="border-b border-slate-100 bg-slate-50 px-4 py-3"><p className="text-[10px] text-slate-400">{tr("MY THAI THAI · to your subscribers")}</p><p className="mt-1 text-xs font-bold text-slate-800">{campaignSubject || tr("Your campaign subject")}</p><p className="mt-1 truncate text-[11px] text-slate-500">{campaignPreview || tr("Preview text appears here")}</p></div>
-                <div className="min-h-48 whitespace-pre-wrap px-5 py-5 text-sm leading-6 text-slate-700">{campaignMessage || tr("Your message preview will appear here as you write.")}<div className="mt-8 border-t border-slate-100 pt-4 text-[10px] leading-5 text-slate-400">{tr("MY THAI THAI · Business mailing address from profile")}<br />{tr("You are receiving this because you opted in to promotional emails.")}<br /><span className="underline">{tr("Unsubscribe")}</span></div></div>
+                <div className="min-h-48 whitespace-pre-wrap px-5 py-5 text-sm leading-6 text-slate-700">{campaignMessage.replace(/{{\s*first_name\s*}}/gi, () => campaignAudience?.sampleFirstName || 'customer') || tr("Your message preview will appear here as you write.")}<div className="mt-8 border-t border-slate-100 pt-4 text-[10px] leading-5 text-slate-400">{tr("MY THAI THAI · Business mailing address from profile")}<br />{tr("You are receiving this because you opted in to promotional emails.")}<br /><span className="underline">{tr("Unsubscribe")}</span></div></div>
               </div>
               <p className="mt-3 text-[11px] leading-5 text-slate-500">{tr("Campaign emails include your business mailing address and an unsubscribe link. Sending requires Gmail OAuth and a mailing address in Business profile.")}</p>
             </section>
