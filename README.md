@@ -86,6 +86,14 @@ explicit time-off/closure blocks remain prohibited.
 Quick appointments have separate **Email** and **Phone** fields. At least one
 is required; both may be provided, and each populated field must be valid.
 Selecting an existing customer fills both fields, which remain editable.
+Quick-booking search shows distinct names even when they share an email, and
+labels individual names and names previously booked together. For a combined
+name separated by `&` or `and`, it can suggest a matching individual name from
+that booking; confirm the name and contact details before selecting it. Edit
+the name to book with a different companion, and choose the couple massage
+option when appropriate. Suggestions do not establish relationships. Visit
+history, memos and membership are still associated with the email or phone and
+may include other people using the same contact.
 Phone-only bookings skip the customer confirmation email but still notify staff.
 Customer suggestions show Gold or Platinum plans matched by email; select the
 customer to keep the indicator visible. A plan on file does not establish
@@ -489,14 +497,18 @@ counts. Staff history is limited to assigned branches.
 
 An optional customer memo can be saved and enabled or disabled independently.
 Active memos appear to dashboard staff when a customer is selected in quick
-booking and when an appointment is opened, including online bookings. They are
+booking and when an appointment is opened, including online bookings. Staff can
+remove an active memo from future appointments in the appointment details, or
+disable it in the customer profile. Removed active memos are kept in the
+customer profile's removed memo history with the removal time and staff account;
+history begins when this feature is enabled. They are
 not shown to customers or therapists and are not added to emails, calendar
 events or receipts. Do not put medical information in these memos. Profiles use
 the customer's normalized email, or phone if no email is on file; a changed
 contact may therefore need a new memo. A branch staff member can access a
 customer's shared memo only if that customer has a booking in an assigned
-branch. The `customer_profiles` BigQuery table is created automatically and
-stores the memo, its active state and its last update.
+branch. The `customer_profiles` and `customer_memo_history` BigQuery tables are
+created automatically and store the current memo and removed memo history.
 
 ### Dashboard language
 

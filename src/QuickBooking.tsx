@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { X } from 'lucide-react';
+import { UserRound, UsersRound, X } from 'lucide-react';
 import { message, useTranslation, type TranslationMessage } from './localization';
 import { dashboardAppointmentTimes, isSessionPackageService, type WeeklyBusinessHours } from '../lib/booking-options.js';
 import useTherapistAvailability from './useTherapistAvailability';
@@ -11,7 +11,7 @@ type Branch = { id: number; name: string; active?: boolean; businessHours?: Week
 type Service = { id: number; name: string; active?: boolean; isRmt?: boolean; duration?: number; price?: number };
 type Therapist = { id: number; name: string; active?: boolean; rmtCertified?: boolean };
 type MembershipPlan = 'gold' | 'platinum' | 'none' | 'no-email' | 'unavailable';
-type Customer = { name: string; email: string; phone: string; membershipPlan?: MembershipPlan };
+type Customer = { name: string; email: string; phone: string; membershipPlan?: MembershipPlan; kind?: 'individual' | 'together'; inferred?: boolean };
 type Props = {
   branches: Branch[];
   services: Service[];
@@ -92,7 +92,7 @@ export default function QuickBooking(props: Props) {
     const timer = setTimeout(async () => {
       setSearching(true);
       try {
-        const response = await fetch(`/api/booking?${new URLSearchParams({ view: 'customer-search', search: name.trim(), includeMembership: 'true' })}`, { signal: controller.signal });
+        const response = await fetch(`/api/booking?${new URLSearchParams({ view: 'customer-search', search: name.trim(), includeMembership: 'true', includeNameVariants: 'true' })}`, { signal: controller.signal });
         const data = await response.json();
         if (!response.ok) throw new Error(data.message || 'Unable to search customers. You can still enter a new client manually.');
         if (!Array.isArray(data.customers) || !data.customers.every((customer: Customer) => customer &&
@@ -265,10 +265,15 @@ export default function QuickBooking(props: Props) {
             {searchError && <p role="alert" className="p-2 text-xs text-red-700">{tr(searchError)}</p>}
             {!searching && !searchError && customers.length === 0 && <p role="status" className="p-2 text-xs text-stone-500">{tr('No matching customers. Enter a new client name and contact details.')}</p>}
             <div id="quick-booking-customers" role="listbox" aria-label={tr('Existing customers')}>
-              {customers.map((customer, index) => <button key={`${customer.email}-${customer.phone}`} id={`quick-booking-customer-${index}`} type="button" role="option"
+              {customers.map((customer, index) => <button key={`${customer.email}|${customer.phone}|${customer.name}`} id={`quick-booking-customer-${index}`} type="button" role="option"
                 aria-selected={activeCustomer === index} onMouseEnter={() => setActiveCustomer(index)} onMouseDown={(event) => event.preventDefault()} onClick={() => selectCustomer(customer)}
                 className={`block w-full rounded-md px-3 py-2 text-left text-sm hover:bg-blue-50 ${activeCustomer === index ? 'bg-blue-50' : ''}`}>
-                <span className="block font-semibold text-stone-900">{customer.name || customer.email || customer.phone}</span>
+                <span className="flex items-center gap-2 font-semibold text-stone-900">
+                  {customer.kind === 'together' ? <UsersRound aria-hidden="true" className="h-4 w-4 text-violet-700" /> : <UserRound aria-hidden="true" className="h-4 w-4 text-emerald-700" />}
+                  {customer.name || customer.email || customer.phone}
+                </span>
+                <span className={`mt-1 inline-block rounded-full px-2 py-0.5 text-[10px] font-bold ${customer.kind === 'together' ? 'bg-violet-100 text-violet-900' : 'bg-emerald-100 text-emerald-900'}`}>{tr(customer.kind === 'together' ? 'Previously booked together' : 'Individual')}</span>
+                {customer.inferred && <span className="ml-2 text-[11px] text-stone-600">{tr('Name from a shared booking · confirm details')}</span>}
                 <span className="block text-xs text-stone-500">{[customer.email, customer.phone].filter(Boolean).join(' / ')}</span>
                 <span className="mt-1 block text-xs font-semibold text-indigo-800">{membershipLabel(customer.membershipPlan || (customer.email ? 'unavailable' : 'no-email'))}</span>
                 {activeCustomer === index && previews[previewKey(customer)] && <span className="mt-1 block text-[11px] text-emerald-800">{previews[previewKey(customer)]?.count} {tr('visit(s)')} · {tr('Last visit')}: {previews[previewKey(customer)]?.date} · {previews[previewKey(customer)]?.therapistName || tr('Therapist not assigned')}</span>}
@@ -276,6 +281,7 @@ export default function QuickBooking(props: Props) {
             </div>
           </div>}
         </div>
+        {selectedCustomer?.kind && <p className="text-xs text-stone-600">{tr('Visit history, memos and membership use the contact details and may include other people sharing them.')}{selectedCustomer.kind === 'together' && <> {tr('Choose couple massage below if booking together; edit the name to book with someone else.')}</>}</p>}
         {selectedCustomer?.membershipPlan && <div role={selectedCustomer.membershipPlan === 'unavailable' ? 'alert' : 'status'} className="rounded-lg border border-indigo-200 bg-indigo-50 p-3 text-xs text-indigo-950">
           <p className="font-bold">{membershipLabel(selectedCustomer.membershipPlan)}</p>
           {['gold', 'platinum'].includes(selectedCustomer.membershipPlan) && <p className="mt-1">{tr('Check eligibility before applying plan benefits.')}</p>}

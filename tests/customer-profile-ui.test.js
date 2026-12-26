@@ -6,7 +6,7 @@ import vm from 'node:vm';
 import React from 'react';
 import ts from 'typescript';
 
-function harness(file, fetch) {
+function harness(file, fetch, confirm = () => true) {
   const source = readFileSync(new URL(`../src/${file}.tsx`, import.meta.url), 'utf8');
   const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
   const states = [], effects = [], pending = [], timers = [];
@@ -28,7 +28,7 @@ function harness(file, fetch) {
   };
   const module = { exports: {} };
   vm.runInNewContext(compiled, {
-    exports: module.exports, fetch, URLSearchParams, AbortController, Error, Date, Intl,
+    exports: module.exports, fetch, URLSearchParams, AbortController, Error, Date, Intl, window: { confirm },
     setTimeout(callback) { timers.push(callback); return timers.length; },
     clearTimeout() {},
     require(specifier) {
@@ -63,6 +63,7 @@ test('active memo alerts staff; disabled notes and failed lookups do not show th
   const alert = ui.render(props);
   assert.equal(alert.props.role, 'alert');
   assert.equal(ui.find(alert, (node) => node.props?.children === 'Free hot stone').type, 'p');
+  assert.equal(ui.find(alert, (node) => node.type === 'button'), undefined, 'quick booking does not offer removal');
   result = { active: false, note: 'Free hot stone' };
   ui.render({ ...props, email: 'other@example.com' });
   await settle();
@@ -72,7 +73,34 @@ test('active memo alerts staff; disabled notes and failed lookups do not show th
   await settle();
   const failure = ui.render({ ...props, email: 'third@example.com' });
   assert.equal(failure.props.role, 'alert');
-  assert.ok(failure.props.children.includes('Storage unavailable'));
+  assert.ok(ui.find(failure, (node) => node.type === 'p' && node.props.children.includes('Storage unavailable')));
+});
+
+test('appointment memo removal confirms, sends its version, handles conflicts and hides after success', async () => {
+  const requests = [];
+  let confirmed = false, conflict = true;
+  const ui = harness('CustomerMemoAlert', async (url, options) => {
+    requests.push({ url, options });
+    if (options?.method === 'POST') return conflict
+      ? { ok: false, json: async () => ({ message: 'The customer memo changed. Reload the profile before saving.' }) }
+      : ok({ note: 'Act on this', active: false, version: 'v2' });
+    return ok({ active: true, note: 'Act on this', version: 'v1' });
+  }, () => confirmed);
+  const props = { email: 'ann@example.com', phone: '', allowClear: true };
+  ui.render(props); await settle();
+  let tree = ui.render(props);
+  await ui.find(tree, (node) => node.type === 'button').props.onClick();
+  assert.equal(requests.length, 1);
+  confirmed = true;
+  await ui.find(ui.render(props), (node) => node.type === 'button').props.onClick();
+  assert.deepEqual(JSON.parse(requests[1].options.body), { email: props.email, phone: '', note: 'Act on this', active: false, version: 'v1' });
+  tree = ui.render(props);
+  assert.ok(ui.find(tree, (node) => node.type === 'p' && node.props.children.includes('The customer memo changed. Reload the profile before saving.')));
+  ui.find(tree, (node) => node.type === 'button' && node.props.children === 'Reload memo').props.onClick();
+  ui.render(props); await settle();
+  conflict = false;
+  await ui.find(ui.render(props), (node) => node.type === 'button').props.onClick();
+  assert.equal(ui.render(props), null);
 });
 
 test('profile search, year breakdown and memo activation save use selected customer and version', async () => {
@@ -83,7 +111,7 @@ test('profile search, year breakdown and memo activation save use selected custo
     if (options?.method === 'POST') return ok({ note: 'Free hot stone', active: true, version: 'v2' });
     if (url.includes('customer-search')) return ok({ customers: [{ name: 'Ann', email: 'ann@example.com', phone: '' }] });
     if (url.includes('customer-statement')) return ok({ engagement: { loyalty: 'gold' } });
-    return ok({ note: '', active: false, version: 'v1', visits: [visit], currentYear: 2026 });
+    return ok({ note: '', active: false, version: 'v1', memoHistory: [{ note: 'Earlier memo', removed_at: '2026-01-01T10:00:00Z', removed_by: 'staff@example.com' }], visits: [visit], currentYear: 2026 });
   });
   const props = { onPrintReceipt() {} };
   let tree = ui.render(props);
@@ -95,6 +123,7 @@ test('profile search, year breakdown and memo activation save use selected custo
   tree = ui.render(props);
   assert.ok(ui.find(tree, (node) => node.type === 'td' && node.props.children === 1), 'March visit appears in the year table');
   assert.ok(ui.find(tree, (node) => node.type === 'strong' && node.props.children === 'gold'));
+  assert.ok(ui.find(tree, (node) => node.type === 'p' && node.props.children === 'Earlier memo'));
   ui.find(tree, (node) => node.type === 'textarea').props.onChange({ target: { value: 'Free hot stone' } });
   ui.find(ui.render(props), (node) => node.type === 'input' && node.props.type === 'checkbox').props.onChange({ target: { checked: true } });
   await ui.find(ui.render(props), (node) => node.type === 'form').props.onSubmit({ preventDefault() {} });

@@ -43,3 +43,13 @@ test('table creation handles concurrent creation but surfaces real storage failu
   dataset.createTable = async () => { throw new Error('Permission denied'); };
   await assert.rejects(ensureCustomerProfileTable({ dataset: () => dataset }, 'data', 'profiles'), /Permission denied/);
 });
+
+test('profile and memo history tables are created independently', async () => {
+  const created = [];
+  const dataset = {
+    table: (id) => ({ exists: async () => [id === 'profiles'] }),
+    createTable: async (id, options) => { created.push({ id, fields: options.schema.map((field) => field.name) }); },
+  };
+  await ensureCustomerProfileTable({ dataset: () => dataset }, 'data', 'profiles', 'history');
+  assert.deepEqual(created, [{ id: 'history', fields: ['identity', 'note', 'removed_at', 'removed_by'] }]);
+});

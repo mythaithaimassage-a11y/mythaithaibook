@@ -188,6 +188,36 @@ test('customer suggestions and selected customer show their recorded plan withou
   assert.doesNotMatch(renderToStaticMarkup(ui.render()), /Platinum plan on file/);
 });
 
+test('individual and shared-booking suggestions remain separate and selection keeps booking type explicit', async () => {
+  const customers = [
+    { name: 'Seshii', email: 'shared@example.com', phone: '4375550101', kind: 'individual', inferred: true },
+    { name: 'Yullia & Seshii', email: 'shared@example.com', phone: '4375550101', kind: 'together', inferred: false },
+  ];
+  const requests = [];
+  const ui = customerHarness(async (url, options) => {
+    requests.push({ url, options });
+    return { ok: true, json: async () => url.includes('customer-statement') ? { statement: { visits: [] } } : { customers } };
+  });
+  let html = renderToStaticMarkup(await ui.search('Seshii'));
+  assert.equal(new URL(requests[0].url, 'https://test.example').searchParams.get('includeNameVariants'), 'true');
+  assert.match(html, /Individual/);
+  assert.match(html, /Name from a shared booking/);
+  assert.match(html, /Previously booked together/);
+  ui.find((node) => node.props?.id === 'quick-booking-customer-0').props.onClick();
+  assert.equal(ui.input().props.value, 'Seshii');
+  assert.equal(ui.find((node) => node.type === 'input' && node.props.type === 'email').props.value, 'shared@example.com');
+  html = renderToStaticMarkup(ui.render());
+  assert.match(html, /may include other people sharing them/);
+  await ui.search('Seshii');
+  ui.find((node) => node.props?.id === 'quick-booking-customer-1').props.onClick();
+  assert.equal(ui.input().props.value, 'Yullia & Seshii');
+  assert.equal(ui.find((node) => node.type === 'input' && node.props.type === 'checkbox').props.checked, false);
+  assert.match(renderToStaticMarkup(ui.render()), /edit the name to book with someone else/);
+  ui.input().props.onChange({ target: { value: 'Yullia & Alex' } });
+  assert.equal(ui.input().props.value, 'Yullia & Alex');
+  assert.equal(ui.find((node) => node.type === 'input' && node.props.type === 'email').props.value, 'shared@example.com');
+});
+
 test('unavailable membership lookup is shown without preventing customer selection', async () => {
   const ui = customerHarness(async (url) => ({
     ok: true,

@@ -33,6 +33,45 @@ test('customer search uses bounded parameterized name/email search and deduplica
   assert.doesNotMatch(query, /CREATE|ALTER|INSERT|DELETE|patient_history/);
 });
 
+test('quick booking finds individuals and previously combined names without merging shared contacts', async () => {
+  const f = fixture();
+  f.customers.splice(0, f.customers.length,
+    { name: 'Yullia & Seshii', email: 'shared@example.com', phone: '4375550101' },
+    { name: 'Yullia', email: 'shared@example.com', phone: '4375550101' },
+    { name: 'Yullia & Alex', email: 'shared@example.com', phone: '4375550101' },
+  );
+  const yullia = await searchBookingCustomers(f.bigquery, { ...config, search: 'yullia', includeNameVariants: true });
+  assert.deepEqual(yullia.customers.map(({ name, kind, inferred }) => ({ name, kind, inferred })), [
+    { name: 'Yullia', kind: 'individual', inferred: false },
+    { name: 'Yullia & Seshii', kind: 'together', inferred: false },
+    { name: 'Yullia & Alex', kind: 'together', inferred: false },
+  ]);
+  assert.match(f.queries[0].query, /PARTITION BY identity, LOWER\(name\)/);
+  assert.match(f.queries[0].query, /LIMIT 40$/);
+  f.customers.splice(1, 2);
+  const seshii = await searchBookingCustomers(f.bigquery, { ...config, search: 'seshii', includeNameVariants: true });
+  assert.deepEqual(seshii.customers.map(({ name, kind, inferred }) => ({ name, kind, inferred })), [
+    { name: 'Seshii', kind: 'individual', inferred: true },
+    { name: 'Yullia & Seshii', kind: 'together', inferred: false },
+  ]);
+  const email = await searchBookingCustomers(f.bigquery, { ...config, search: 'shared@example.com', includeNameVariants: true });
+  assert.deepEqual(email.customers.map(({ name }) => name), ['Yullia', 'Seshii', 'Yullia & Seshii']);
+});
+
+test('quick booking only derives names from unambiguous two-part combined names', async () => {
+  const f = fixture();
+  f.customers.splice(0, f.customers.length,
+    { name: 'Alice and Bob', email: 'shared@example.com', phone: '' },
+    { name: 'Alice & Bob & Carol', email: 'other@example.com', phone: '' },
+    { name: 'Alice', email: 'another@example.com', phone: '' },
+  );
+  const { customers } = await searchBookingCustomers(f.bigquery, { ...config, search: 'Alice', includeNameVariants: true });
+  assert.deepEqual(customers.map(({ name, kind, inferred }) => [name, kind, inferred]), [
+    ['Alice', 'individual', true], ['Alice', 'individual', false],
+    ['Alice and Bob', 'together', false], ['Alice & Bob & Carol', 'together', false],
+  ]);
+});
+
 test('formatted phone searches normalize digits without treating digits inside names/emails as phone queries', async () => {
   for (const [search, digits] of [['+1 (437) 898-7424', '14378987424'], ['8987424', '8987424'], ['Alice 12', ''], ['alice12@example.com', '']]) {
     const f = fixture();

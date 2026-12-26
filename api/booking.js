@@ -246,12 +246,13 @@ const BIGQUERY_PROJECT_ID = process.env.BIGQUERY_PROJECT_ID || process.env.GOOGL
 const BIGQUERY_DATASET_ID = process.env.BIGQUERY_DATASET || 'booking_system';
 const BIGQUERY_BOOKINGS_TABLE = process.env.BIGQUERY_BOOKINGS_TABLE || 'bookings';
 const BIGQUERY_CUSTOMER_PROFILES_TABLE = 'customer_profiles';
+const BIGQUERY_CUSTOMER_MEMO_HISTORY_TABLE = 'customer_memo_history';
 
 let customerProfilesTablePromise;
 async function ensureCustomerProfiles(bigquery) {
   await ensureBookingsTable(bigquery);
   if (!customerProfilesTablePromise) {
-    customerProfilesTablePromise = ensureCustomerProfileTable(bigquery, BIGQUERY_DATASET_ID, BIGQUERY_CUSTOMER_PROFILES_TABLE)
+    customerProfilesTablePromise = ensureCustomerProfileTable(bigquery, BIGQUERY_DATASET_ID, BIGQUERY_CUSTOMER_PROFILES_TABLE, BIGQUERY_CUSTOMER_MEMO_HISTORY_TABLE)
       .catch((error) => { customerProfilesTablePromise = null; throw error; });
   }
   await customerProfilesTablePromise;
@@ -259,6 +260,10 @@ async function ensureCustomerProfiles(bigquery) {
 
 function customerProfilesTableRef() {
   return `\`${BIGQUERY_PROJECT_ID}.${BIGQUERY_DATASET_ID}.${BIGQUERY_CUSTOMER_PROFILES_TABLE}\``;
+}
+
+function customerMemoHistoryTableRef() {
+  return `\`${BIGQUERY_PROJECT_ID}.${BIGQUERY_DATASET_ID}.${BIGQUERY_CUSTOMER_MEMO_HISTORY_TABLE}\``;
 }
 
 // Sentinel first row so every existing `rows[0]?.[0] === 'Booking ID' ? rows.slice(1) : rows`
@@ -6177,7 +6182,7 @@ export default async function handler(req, res) {
       const result = await searchBookingCustomers(bigquery, {
         projectId: BIGQUERY_PROJECT_ID, datasetId: BIGQUERY_DATASET_ID, tableId: BIGQUERY_BOOKINGS_TABLE,
         wixContactsTableId: process.env.BIGQUERY_WIX_CONTACTS_TABLE || 'wix_contacts',
-        branchNames, search: req.query?.search,
+        branchNames, search: req.query?.search, includeNameVariants: req.query?.includeNameVariants === 'true',
       });
       if (req.query?.includeMembership === 'true') {
         const emails = [...new Set(result.customers.map((customer) => normalizeLoyaltyEmail(customer.email)).filter(Boolean))];
@@ -6236,6 +6241,9 @@ export default async function handler(req, res) {
             query: `BEGIN TRANSACTION;
               ASSERT (SELECT COUNT(*) FROM ${customerProfilesTableRef()} WHERE identity = @identity) <= 1 AS 'Duplicate customer profiles';
               ASSERT COALESCE((SELECT version FROM ${customerProfilesTableRef()} WHERE identity = @identity), '') = @expectedVersion AS 'Customer memo changed';
+              INSERT INTO ${customerMemoHistoryTableRef()} (identity, note, removed_at, removed_by)
+                SELECT identity, note, @updatedAt, @updatedBy FROM ${customerProfilesTableRef()}
+                WHERE identity = @identity AND active = TRUE AND @active = FALSE AND TRIM(note) != '';
               MERGE ${customerProfilesTableRef()} AS target USING (SELECT @identity AS identity) AS source
               ON target.identity = source.identity
               WHEN MATCHED THEN UPDATE SET note = @note, active = @active, version = @version, updated_at = @updatedAt, updated_by = @updatedBy
@@ -6256,9 +6264,17 @@ export default async function handler(req, res) {
       });
       if (profiles.length > 1) throw new Error('Duplicate customer profiles require administrator attention.');
       const profile = profiles[0];
+      let memoHistory = [];
+      if (source.includeMemoHistory === 'true') {
+        [memoHistory] = await bigquery.query({
+          query: `SELECT note, removed_at, removed_by FROM ${customerMemoHistoryTableRef()} WHERE identity = @identity ORDER BY removed_at DESC`,
+          params: { identity },
+        });
+      }
       const statement = customerStatement(rows, source, branches);
       return res.status(200).json({
         note: profile?.note || '', active: profile?.active === true, version: profile?.version || '',
+        memoHistory,
         visits: pastProfileVisits(statement.visits, CALENDAR_TIME_ZONE),
         currentYear: Number(new Intl.DateTimeFormat('en-CA', { timeZone: CALENDAR_TIME_ZONE, year: 'numeric' }).format(new Date())),
       });

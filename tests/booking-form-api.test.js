@@ -179,6 +179,7 @@ test('booking choices persist, skipped history writes nothing, and standalone hi
   const activities = [];
   const customerSearches = [];
   const customerProfiles = new Map();
+  const customerMemoHistory = [];
   let customerSearchRows = [{ name: 'Existing Client', email: 'client@example.com', phone: '+1 (437) 898-7424' }];
   let customerMembershipRows = [];
   let failCustomerMembershipLookup = false;
@@ -190,6 +191,9 @@ test('booking choices persist, skipped history writes nothing, and standalone hi
   t.mock.method(BigQuery.prototype, 'query', async ({ query, params }) => {
     const dashboardAuthResult = handleDashboardChallengeQuery(query, params, dashboardChallenges);
     if (dashboardAuthResult) return dashboardAuthResult;
+    if (query.startsWith('SELECT note, removed_at, removed_by FROM') && query.includes('customer_memo_history')) {
+      return [customerMemoHistory.filter((entry) => entry.identity === params.identity).reverse()];
+    }
     if (query.includes('customer_profiles')) {
       if (query.startsWith('SELECT note, active, version')) {
         const profile = customerProfiles.get(params.identity);
@@ -198,6 +202,9 @@ test('booking choices persist, skipped history writes nothing, and standalone hi
       if (query.includes('MERGE')) {
         const existing = customerProfiles.get(params.identity);
         if ((existing?.version || '') !== params.expectedVersion) throw new Error('Customer memo changed');
+        if (existing?.active && !params.active && existing.note.trim()) customerMemoHistory.push({
+          identity: params.identity, note: existing.note, removed_at: params.updatedAt, removed_by: params.updatedBy,
+        });
         customerProfiles.set(params.identity, { note: params.note, active: params.active, version: params.version });
         return [[]];
       }
@@ -752,6 +759,20 @@ test('booking choices persist, skipped history writes nothing, and standalone hi
   const searchWithPlans = await request('customer-search', null, { method: 'GET', query: { search: 'Client', includeMembership: 'true' } });
   assert.equal(searchWithPlans.code, 200);
   assert.deepEqual(searchWithPlans.data.customers.map((customer) => customer.membershipPlan), ['gold', 'platinum', 'none', 'no-email']);
+  customerSearchRows = [
+    { name: 'Yullia', email: 'shared@example.com', phone: '4375550101' },
+    { name: 'Yullia & Seshii', email: 'shared@example.com', phone: '4375550101' },
+  ];
+  const searchNames = await request('customer-search', null, { method: 'GET', query: { search: 'Yullia', includeNameVariants: 'true', includeMembership: 'true' } });
+  assert.equal(searchNames.code, 200);
+  assert.deepEqual(searchNames.data.customers.map(({ name, kind }) => [name, kind]), [['Yullia', 'individual'], ['Yullia & Seshii', 'together']]);
+  assert.match(customerSearches.at(-1).query, /PARTITION BY identity, LOWER\(name\)/);
+  customerSearchRows = [
+    { name: 'Gold Client', email: ' GOLD@example.com ', phone: '' },
+    { name: 'Platinum Client', email: 'platinum@example.com', phone: '' },
+    { name: 'Regular Client', email: 'regular@example.com', phone: '' },
+    { name: 'Phone Client', email: '', phone: '4375551234' },
+  ];
   failCustomerMembershipLookup = true;
   const unavailablePlans = await request('customer-search', null, { method: 'GET', query: { search: 'Client', includeMembership: 'true' } });
   assert.equal(unavailablePlans.code, 200);
@@ -879,7 +900,21 @@ test('booking choices persist, skipped history writes nothing, and standalone hi
   cookie = receptionistCookie;
   const disabledProfile = await request('customer-profile', { ...profileRequest, active: false, version: savedProfile.data.version });
   assert.equal(disabledProfile.code, 200);
-  assert.equal((await request('customer-profile', null, { method: 'GET', query: profileContact })).data.active, false);
+  const removedProfile = await request('customer-profile', null, { method: 'GET', query: { ...profileContact, includeMemoHistory: 'true' } });
+  assert.equal(removedProfile.data.active, false);
+  assert.equal(removedProfile.data.memoHistory.length, 1);
+  assert.equal(removedProfile.data.memoHistory[0].note, 'Free hot stone');
+  assert.ok(removedProfile.data.memoHistory[0].removed_at);
+  const saveDisabled = await request('customer-profile', { ...profileRequest, note: 'Edited while disabled', active: false, version: disabledProfile.data.version });
+  assert.equal(saveDisabled.code, 200);
+  assert.equal((await request('customer-profile', null, { method: 'GET', query: { ...profileContact, includeMemoHistory: 'true' } })).data.memoHistory.length, 1);
+  const nextProfile = await request('customer-profile', { ...profileRequest, note: 'New memo', version: saveDisabled.data.version });
+  assert.equal(nextProfile.code, 200);
+  assert.equal((await request('customer-profile', { ...profileRequest, active: false, version: savedProfile.data.version })).code, 409);
+  const historyAfterEdit = await request('customer-profile', null, { method: 'GET', query: { ...profileContact, includeMemoHistory: 'true' } });
+  assert.equal(historyAfterEdit.data.note, 'New memo');
+  assert.equal(historyAfterEdit.data.memoHistory.length, 1);
+  assert.equal(historyAfterEdit.data.memoHistory[0].note, 'Free hot stone');
   bookingRecord.branch_name = 'Unassigned Branch';
   assert.equal((await request('customer-profile', null, { method: 'GET', query: profileContact })).code, 403);
   assert.equal((await request('customer-profile', { ...profileRequest, version: disabledProfile.data.version })).code, 403);

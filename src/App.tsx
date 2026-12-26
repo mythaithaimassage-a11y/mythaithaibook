@@ -10657,7 +10657,7 @@ function AdminPortal({
                 );
                 return booking ? (
                   <>
-                    {(booking.email || booking.phone) && ['owner', 'branch_manager', 'branch_receptionist'].includes(dashboardUser.role) && <CustomerMemoAlert key={`${booking.email || ''}|${booking.phone || ''}`} email={booking.email || ''} phone={booking.phone || ''} />}
+                    {(booking.email || booking.phone) && ['owner', 'branch_manager', 'branch_receptionist'].includes(dashboardUser.role) && <CustomerMemoAlert key={`${booking.email || ''}|${booking.phone || ''}`} email={booking.email || ''} phone={booking.phone || ''} allowClear />}
                     {(booking.email || booking.phone) && booking.customerType === 'returning' && (
                       <CustomerSnapshot customerName={booking.customerName || ''} email={(booking.email || '').trim().toLowerCase()} phone={booking.phone || ''} onPrintReceipt={printIssuedReceipt} onBookAgain={() => bookAgain(booking)} />
                     )}

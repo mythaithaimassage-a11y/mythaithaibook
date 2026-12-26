@@ -3,7 +3,8 @@ import CustomerVisits, { type Visit } from './CustomerVisits';
 import { useTranslation } from './localization';
 
 type Customer = { name: string; email: string; phone: string };
-type Profile = { note: string; active: boolean; version: string; visits: Visit[]; currentYear: number };
+type MemoHistory = { note: string; removed_at: string; removed_by: string };
+type Profile = { note: string; active: boolean; version: string; memoHistory: MemoHistory[]; visits: Visit[]; currentYear: number };
 type Engagement = { loyalty: string };
 
 export default function CustomerProfiles({ onPrintReceipt }: { onPrintReceipt: (data: unknown) => void }) {
@@ -54,7 +55,7 @@ export default function CustomerProfiles({ onPrintReceipt }: { onPrintReceipt: (
     const controller = new AbortController();
     const params = { email: selected.email, phone: selected.phone };
     const get = async (view: string) => {
-      const response = await fetch(`/api/booking?${new URLSearchParams({ view, ...params })}`, { signal: controller.signal, cache: 'no-store' });
+      const response = await fetch(`/api/booking?${new URLSearchParams({ view, ...params, ...(view === 'customer-profile' ? { includeMemoHistory: 'true' } : {}) })}`, { signal: controller.signal, cache: 'no-store' });
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || 'Unable to load customer profile.');
       return data;
@@ -88,6 +89,7 @@ export default function CustomerProfiles({ onPrintReceipt }: { onPrintReceipt: (
       setProfile({ ...profile, note: data.note, active: data.active, version: data.version });
       setNote(data.note); setActive(data.active);
       setNotice('Customer memo saved.');
+      if (profile.active && !data.active) setRefresh((value) => value + 1);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'Unable to save customer memo.');
     } finally { setBusy(false); }
@@ -130,6 +132,14 @@ export default function CustomerProfiles({ onPrintReceipt }: { onPrintReceipt: (
           <button type="submit" disabled={busy || (note === profile.note && active === profile.active)} className="rounded-lg bg-emerald-900 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">{tr(busy ? 'Saving...' : 'Save customer memo')}</button>
           {notice && <p role="status" className="text-xs text-emerald-800">{tr(notice)}</p>}
         </form>
+        <div className="mt-4">
+          <h4 className="text-sm font-bold">{tr('Removed memo history')}</h4>
+          {profile.memoHistory.length === 0 ? <p className="mt-1 text-xs text-slate-500">{tr('No removed memos yet.')}</p> :
+            <ul className="mt-2 space-y-2">{profile.memoHistory.map((entry, index) => <li key={`${entry.removed_at}|${index}`} className="rounded-lg border border-slate-200 p-3 text-sm">
+              <p className="whitespace-pre-wrap break-words">{entry.note}</p>
+              <p className="mt-1 text-xs text-slate-500">{tr('Removed')}: {new Date(entry.removed_at).toLocaleString(locale)}{entry.removed_by ? ` · ${entry.removed_by}` : ''}</p>
+            </li>)}</ul>}
+        </div>
       </div>
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
         <h3 className="font-bold">{tr('Visit frequency')}</h3>
