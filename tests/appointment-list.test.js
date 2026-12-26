@@ -178,7 +178,7 @@ test('Home defaults to oldest first, includes today onward in Toronto, and prese
     {
       Date: class extends Date { constructor() { super(instant); } },
       useMemo: (fn) => fn(), bookings: entries, selectedBranchName: 'Central',
-      scheduleSearch: '', matchesAppointment, ...changes,
+      scheduleSearch: '', schedulePeriod: 'upcoming', matchesAppointment, ...changes,
     },
   );
   const visible = evaluate('2026-10-19T02:00:00Z');
@@ -196,6 +196,37 @@ test('Home defaults to oldest first, includes today onward in Toronto, and prese
   assert.equal(evaluate('2026-10-19T02:00:00Z', { selectedBranchName: '' }).length, 5);
   assert.match(appSource, /<AppointmentList bookings=\{scheduleBookings\} defaultOrder="asc"/);
   assert.match(render({ bookings: visible, defaultOrder: 'asc' }), /value="asc" selected="">Oldest first/);
+});
+
+test('Schedule past appointments are opt-in, searchable, branch-filtered and exclude today and undated records', () => {
+  const entries = [
+    { ...booking, id: 'older', date: '2025-01-01' },
+    { ...booking, id: 'yesterday', date: '2026-10-17' },
+    { ...booking, id: 'today', date: '2026-10-18' },
+    { ...booking, id: 'future', date: '2026-10-19' },
+    { ...booking, id: 'other-branch', date: '2026-10-17', branchName: 'Other' },
+    { ...booking, id: 'undated', date: '' },
+  ];
+  const evaluate = (changes = {}) => vm.runInNewContext(
+    `const bookingListDateParts = ${agendaExpressions.bookingListDateParts};
+     const bookingListToday = ${agendaExpressions.bookingListToday};
+     const dashboardBookings = ${agendaExpressions.dashboardBookings};
+     ${agendaExpressions.scheduleBookings}`,
+    {
+      Date: class extends Date { constructor() { super('2026-10-19T02:00:00Z'); } },
+      useMemo: (fn) => fn(), bookings: entries, selectedBranchName: 'Central',
+      scheduleSearch: '', schedulePeriod: 'past', matchesAppointment, ...changes,
+    },
+  );
+  const past = evaluate();
+  assert.deepEqual(Array.from(past, ({ id }) => id), ['older', 'yesterday']);
+  assert.deepEqual(Array.from(evaluate({ scheduleSearch: '2026-10-17' }), ({ id }) => id), ['yesterday']);
+  assert.deepEqual(Array.from(evaluate({ selectedBranchName: 'Other' }), ({ id }) => id), ['other-branch']);
+  assert.deepEqual(Array.from(groupAppointments(past, 'desc'), ({ date }) => date), ['2026-10-17', '2025-01-01']);
+  assert.deepEqual(Array.from(evaluate({ schedulePeriod: 'upcoming' }), ({ id }) => id), ['today', 'future']);
+  assert.match(appSource, /useState<'upcoming' \| 'past'>\('upcoming'\)/);
+  assert.match(appSource, /aria-pressed=\{schedulePeriod === 'past'\} onClick=\{\(\) => setSchedulePeriod\('past'\)\}/);
+  assert.match(appSource, /aria-pressed=\{schedulePeriod === 'upcoming'\} onClick=\{\(\) => setSchedulePeriod\('upcoming'\)\}/);
 });
 
 test('agenda refresh requests all authorized bookings without a date filter and reports API errors', async () => {

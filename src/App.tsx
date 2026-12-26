@@ -5332,6 +5332,7 @@ function AdminPortal({
   const [calendarNextAvailability, setCalendarNextAvailability] = useState(null);
   const [calendarSearch, setCalendarSearch] = useState('');
   const [scheduleSearch, setScheduleSearch] = useState('');
+  const [schedulePeriod, setSchedulePeriod] = useState<'upcoming' | 'past'>('upcoming');
   const [calendarCoupleFilter, setCalendarCoupleFilter] = useState('all');
   const [calendarFiltersOpen, setCalendarFiltersOpen] = useState(false);
   const [calendarAutoRefresh, setCalendarAutoRefresh] = useState(true);
@@ -6419,8 +6420,12 @@ function AdminPortal({
   }).formatToParts(new Date()).map(({ type, value }) => [type, value]));
   const bookingListToday = `${bookingListDateParts.year}-${bookingListDateParts.month}-${bookingListDateParts.day}`;
   const scheduleBookings = useMemo(
-    () => dashboardBookings.filter((booking) => booking.date >= bookingListToday && matchesAppointment(booking, scheduleSearch)),
-    [dashboardBookings, bookingListToday, scheduleSearch],
+    () => dashboardBookings.filter((booking) =>
+      (schedulePeriod === 'upcoming'
+        ? booking.date >= bookingListToday
+        : /^\d{4}-\d{2}-\d{2}$/.test(booking.date || '') && booking.date < bookingListToday)
+      && matchesAppointment(booking, scheduleSearch)),
+    [dashboardBookings, bookingListToday, scheduleSearch, schedulePeriod],
   );
   const dashboardTherapists = useMemo(
     () => therapists.filter((therapist) => {
@@ -8041,6 +8046,10 @@ function AdminPortal({
             <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-3.5 h-4 w-4 text-slate-400" />
             <input type="search" value={scheduleSearch} onChange={(event) => setScheduleSearch(event.target.value)} placeholder={tr("Search bookings")} className="h-11 w-full rounded-xl border border-slate-200 bg-slate-50 pl-10 pr-3 text-sm outline-none focus:border-emerald-600 focus:ring-2 focus:ring-emerald-100" />
           </label>
+          <div role="group" aria-label={tr("Appointment period")} className="inline-flex flex-wrap gap-1 rounded-xl bg-slate-100 p-1">
+            <button type="button" aria-pressed={schedulePeriod === 'upcoming'} onClick={() => setSchedulePeriod('upcoming')} className={`rounded-lg px-3 py-2 text-xs font-bold ${schedulePeriod === 'upcoming' ? 'bg-white text-emerald-800 shadow-sm' : 'text-slate-600 hover:bg-white/70'}`}>{tr("Today & upcoming")}</button>
+            <button type="button" aria-pressed={schedulePeriod === 'past'} onClick={() => setSchedulePeriod('past')} className={`rounded-lg px-3 py-2 text-xs font-bold ${schedulePeriod === 'past' ? 'bg-white text-emerald-800 shadow-sm' : 'text-slate-600 hover:bg-white/70'}`}>{tr("Past appointments")}</button>
+          </div>
           {bookingLoadError && (
             <div className="p-3 bg-red-50 border border-red-200 text-red-800 rounded-xl text-xs">
               {tr(bookingLoadError)}
