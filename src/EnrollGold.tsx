@@ -105,8 +105,8 @@ export default function EnrollGold({ name = '', email = '', phone = '', standalo
   return (
     <>
       <button type="button" onClick={() => { setError(''); setDone(false); if (standalone) { setMemberName(''); setMemberEmail(''); setMemberPhone(''); setPaidFrom(membershipToday()); setPaymentConfirmed(false); } setOpen(true); }} aria-label={tr('Enroll in Gold program')} title={tr('Enroll in Gold program')} className={`inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-amber-500 text-white hover:bg-amber-600 ${standalone ? 'px-3 text-xs font-bold' : 'w-11'}`}>
-        <Award aria-hidden="true" className="h-5 w-5" />
-        {standalone && tr('Enroll Gold')}
+        <Award aria-hidden="true" className="h-5 w-5 shrink-0" />
+        {standalone && <span className="hidden lg:inline">{tr('Enroll Gold')}</span>}
       </button>
       {open && <dialog ref={dialog} onClose={() => setOpen(false)} className="max-h-[calc(100dvh_-_2rem)] w-[calc(100%_-_2rem)] max-w-md overflow-y-auto rounded-2xl bg-white p-0 shadow-xl backdrop:bg-slate-950/55">
         <div className="flex items-center justify-between border-b border-stone-200 p-5">

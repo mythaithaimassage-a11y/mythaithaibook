@@ -68,6 +68,14 @@ function render(tab, language = 'th', overrides = {}, propOverrides = {}) {
     React.createElement(AdminPortal, { ...props, lang: language, ...propOverrides })));
 }
 
+test('calendar Gold enrollment has an accessible icon on mobile and a desktop label', () => {
+  const html = render('calendar', 'en', { compactCalendar: true });
+  const button = html.match(/<button[^>]*aria-label="Enroll in Gold program"[\s\S]*?<\/button>/)?.[0];
+  assert.ok(button);
+  assert.match(button, /<svg[^>]*class="[^"]*shrink-0[^"]*"[^>]*aria-hidden="true"/);
+  assert.match(button, /<span class="hidden lg:inline">Enroll Gold<\/span>/);
+});
+
 test('owner navigation retains each section once and identifies the current page', () => {
   const html = render('schedule', 'en', { mobileNavOpen: true });
   const shortcuts = html.match(/<nav aria-label="(?:Owner|Staff) dashboard shortcuts"[\s\S]*?<\/nav>/)?.[0];
