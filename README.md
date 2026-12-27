@@ -494,7 +494,12 @@ booking lookup responses, or receipts. Keep medical information in patient notes
 
 Under **Manage → Customer profiles**, owners, branch managers and receptionists
 can search customers, view monthly past-visit counts across selected years, and
-see visit history and the available loyalty membership type. Cancelled and
+see visit history and the available loyalty membership type. Search shows
+individual names and previously booked-together names separately, including
+different past pairings; names inferred from a shared booking should be
+confirmed. These suggestions do not create separate profiles: visit history,
+memos and membership are based on contact details and may include other people
+who share them. Cancelled and
 no-show appointments and future appointments are excluded from the frequency
 counts. Staff history is limited to assigned branches.
 

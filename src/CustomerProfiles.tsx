@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
+import { UserRound, UsersRound } from 'lucide-react';
 import CustomerVisits, { type Visit } from './CustomerVisits';
 import { useTranslation } from './localization';
 
-type Customer = { name: string; email: string; phone: string };
+type Customer = { name: string; email: string; phone: string; kind: 'individual' | 'together'; inferred: boolean };
 type MemoHistory = { note: string; removed_at: string; removed_by: string };
 type Profile = { note: string; active: boolean; version: string; memoHistory: MemoHistory[]; visits: Visit[]; currentYear: number };
 type Engagement = { loyalty: string };
@@ -27,16 +28,19 @@ export default function CustomerProfiles({ onPrintReceipt }: { onPrintReceipt: (
 
   useEffect(() => {
     setCustomers([]);
-    if (!search.trim() || selected) return;
+    if (!search.trim() || selected) {
+      setSearching(false);
+      return;
+    }
     const controller = new AbortController();
+    setSearching(true);
     const timer = setTimeout(async () => {
-      setSearching(true);
       setError('');
       try {
-        const response = await fetch(`/api/booking?${new URLSearchParams({ view: 'customer-search', search: search.trim() })}`, { signal: controller.signal });
+        const response = await fetch(`/api/booking?${new URLSearchParams({ view: 'customer-search', search: search.trim(), includeNameVariants: 'true' })}`, { signal: controller.signal });
         const data = await response.json();
         if (!response.ok) throw new Error(data.message || 'Unable to search customers.');
-        setCustomers(data.customers);
+        if (!controller.signal.aborted) setCustomers(data.customers);
       } catch (failure) {
         if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : 'Unable to search customers.');
       } finally {
@@ -113,8 +117,16 @@ export default function CustomerProfiles({ onPrintReceipt }: { onPrintReceipt: (
       </label>
       {searching && <p role="status" className="mt-2 text-xs">{tr('Searching customers...')}</p>}
       {!selected && customers.length > 0 && <div className="mt-2 divide-y rounded-lg border border-slate-200">{customers.map((customer) =>
-        <button type="button" key={`${customer.email}|${customer.phone}`} onClick={() => { setProfile(null); setSelected(customer); setSearch(customer.name || customer.email || customer.phone); setCustomers([]); }}
-          className="block w-full px-3 py-2 text-left text-sm hover:bg-emerald-50"><strong>{customer.name || customer.email || customer.phone}</strong><span className="block text-xs text-slate-500">{[customer.email, customer.phone].filter(Boolean).join(' / ')}</span></button>)}</div>}
+        <button type="button" key={`${customer.email}|${customer.phone}|${customer.name}`} onClick={() => { setProfile(null); setSelected(customer); setSearch(customer.name || customer.email || customer.phone); setCustomers([]); }}
+          className="block w-full px-3 py-2 text-left text-sm hover:bg-emerald-50">
+          <span className="flex items-center gap-2 font-semibold text-slate-900">
+            {customer.kind === 'together' ? <UsersRound aria-hidden="true" className="h-4 w-4 text-violet-700" /> : <UserRound aria-hidden="true" className="h-4 w-4 text-emerald-700" />}
+            {customer.name || customer.email || customer.phone}
+          </span>
+          <span className={`mt-1 inline-block rounded-full px-2 py-0.5 text-[10px] font-bold ${customer.kind === 'together' ? 'bg-violet-100 text-violet-900' : 'bg-emerald-100 text-emerald-900'}`}>{tr(customer.kind === 'together' ? 'Previously booked together' : 'Individual')}</span>
+          {customer.inferred && <span className="ml-2 text-[11px] text-slate-600">{tr('Name from a shared booking · confirm details')}</span>}
+          <span className="block text-xs text-slate-500">{[customer.email, customer.phone].filter(Boolean).join(' / ')}</span>
+        </button>)}</div>}
       {!selected && search.trim() && !searching && !customers.length && !error && <p className="mt-2 text-xs text-slate-500">{tr('No matching customers.')}</p>}
     </div>
     {error && <div role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{tr(error)} {selected && <button type="button" onClick={() => setRefresh((value) => value + 1)} className="underline">{tr('Reload profile')}</button>}</div>}
@@ -123,6 +135,7 @@ export default function CustomerProfiles({ onPrintReceipt }: { onPrintReceipt: (
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
         <h3 className="text-lg font-bold">{selected.name || selected.email || selected.phone}</h3>
         <p className="text-sm text-slate-500">{[selected.email, selected.phone].filter(Boolean).join(' / ')}</p>
+        <p className="mt-2 text-xs text-slate-600">{tr('Visit history, memos and membership use the contact details and may include other people sharing them.')}</p>
         <form onSubmit={save} className="mt-4 space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-4">
           <label className="block text-sm font-bold">{tr('Customer memo · staff only')}
             <textarea rows={3} maxLength={2000} value={note} onChange={(event) => setNote(event.target.value)} className={input} />

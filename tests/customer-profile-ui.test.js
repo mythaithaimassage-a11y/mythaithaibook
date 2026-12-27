@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import test from 'node:test';
 import vm from 'node:vm';
 import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import ts from 'typescript';
 
 function harness(file, fetch, confirm = () => true) {
@@ -118,7 +119,7 @@ test('profile search, year breakdown and memo activation save use selected custo
   ui.find(tree, (node) => node.type === 'input').props.onChange({ target: { value: 'Ann' } });
   ui.render(props); ui.runTimers(); await settle();
   tree = ui.render(props);
-  ui.find(tree, (node) => node.type === 'button' && node.props.children?.[0]?.props?.children === 'Ann').props.onClick();
+  ui.find(tree, (node) => node.type === 'button').props.onClick();
   ui.render(props); await settle();
   tree = ui.render(props);
   assert.ok(ui.find(tree, (node) => node.type === 'td' && node.props.children === 1), 'March visit appears in the year table');
@@ -129,4 +130,43 @@ test('profile search, year breakdown and memo activation save use selected custo
   await ui.find(ui.render(props), (node) => node.type === 'form').props.onSubmit({ preventDefault() {} });
   const posted = JSON.parse(requests.find((request) => request.options?.method === 'POST').options.body);
   assert.deepEqual(posted, { email: 'ann@example.com', phone: '', note: 'Free hot stone', active: true, version: 'v1' });
+});
+
+test('profile search displays individuals and each past pairing without implying separate contact histories', async () => {
+  const requests = [];
+  const customers = [
+    { name: 'Yullia', email: 'shared@example.com', phone: '4375550101', kind: 'individual', inferred: true },
+    { name: 'Yullia & Seshii', email: 'shared@example.com', phone: '4375550101', kind: 'together', inferred: false },
+    { name: 'Yullia & Alex', email: 'shared@example.com', phone: '4375550101', kind: 'together', inferred: false },
+  ];
+  const ui = harness('CustomerProfiles', async (url) => {
+    requests.push(url);
+    if (url.includes('customer-search')) return ok({ customers });
+    if (url.includes('customer-statement')) return ok({ engagement: { loyalty: 'gold' } });
+    return ok({ note: '', active: false, version: 'v1', memoHistory: [], visits: [], currentYear: 2026 });
+  });
+  const props = { onPrintReceipt() {} };
+  let tree = ui.render(props);
+  ui.find(tree, (node) => node.type === 'input').props.onChange({ target: { value: 'Yullia' } });
+  ui.render(props); ui.runTimers(); await settle();
+  tree = ui.render(props);
+  const search = new URL(requests[0], 'https://test.example');
+  assert.equal(search.searchParams.get('includeNameVariants'), 'true');
+  const html = renderToStaticMarkup(tree);
+  assert.match(html, /lucide-user-round/);
+  assert.match(html, /lucide-users-round/);
+  assert.match(html, /Individual/);
+  assert.match(html, /Name from a shared booking/);
+  assert.equal((html.match(/Previously booked together/g) || []).length, 2);
+  assert.match(html, /Yullia &amp; Seshii/);
+  assert.match(html, /Yullia &amp; Alex/);
+
+  ui.find(tree, (node) => node.type === 'button' && node.key?.endsWith('|Yullia & Alex')).props.onClick();
+  ui.render(props); await settle();
+  tree = ui.render(props);
+  assert.ok(ui.find(tree, (node) => node.type === 'h3' && node.props.children === 'Yullia & Alex'));
+  assert.match(renderToStaticMarkup(tree), /may include other people sharing them/);
+  const profileRequest = new URL(requests.find((url) => url.includes('customer-profile')), 'https://test.example');
+  assert.equal(profileRequest.searchParams.get('email'), 'shared@example.com');
+  assert.equal(profileRequest.searchParams.get('phone'), '4375550101');
 });
