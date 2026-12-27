@@ -36,22 +36,29 @@ export function overdueCheckIns(bookings: ReminderBooking[], now: Date) {
 export async function checkInOverdueBookings(
   bookings: ReminderBooking[],
   onChanged: (bookingId: string, state: CheckInState) => Promise<void>,
+  onRefresh: () => Promise<unknown>,
   currentTime = () => new Date(),
   sendRequest: typeof fetch = fetch,
 ) {
-  for (const booking of bookings) {
-    if (!overdueCheckIns([booking], currentTime()).length) continue;
-    const response = await sendRequest('/api/booking?view=check-in', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ bookingId: booking.id, checkedIn: true }),
-    });
-    const data = await response.json();
-    if (!response.ok) throw new Error(`${booking.customerName}: ${data.message || 'Unable to update the check-in.'}`);
-    if (typeof data.checkedInAt !== 'string' || !data.checkedInAt) {
-      throw new Error(`${booking.customerName}: Unable to verify the check-in.`);
+  let changed = false;
+  try {
+    for (const booking of bookings) {
+      if (!overdueCheckIns([booking], currentTime()).length) continue;
+      const response = await sendRequest('/api/booking?view=check-in', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bookingId: booking.id, checkedIn: true }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(`${booking.customerName}: ${data.message || 'Unable to update the check-in.'}`);
+      if (typeof data.checkedInAt !== 'string' || !data.checkedInAt) {
+        throw new Error(`${booking.customerName}: Unable to verify the check-in.`);
+      }
+      changed = true;
+      await onChanged(booking.id, { checkedInAt: data.checkedInAt, checkedInBy: data.checkedInBy || '' });
     }
-    await onChanged(booking.id, { checkedInAt: data.checkedInAt, checkedInBy: data.checkedInBy || '' });
+  } finally {
+    if (changed) await onRefresh();
   }
 }
 
@@ -84,7 +91,7 @@ export default function CheckInReminders({ bookings, onChanged, onRefresh }: {
       await checkInOverdueBookings(displayedBookings, async (bookingId, state) => {
         setSavedIds((current) => [...current, bookingId]);
         await onChanged(bookingId, state);
-      });
+      }, onRefresh);
       setDismissed(reminderKey);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : tr('Unable to update the check-in.'));

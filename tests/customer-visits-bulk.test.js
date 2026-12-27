@@ -44,8 +44,22 @@ test('bulk historical actions require confirmation and preserve ineligible or co
   const unselected = historical('UNSELECTED');
   const displayedIds = [...records.keys()].filter((id) => id !== unselected.booking_id);
   let failingBooking = conflict.booking_id;
+  const checkInLookups = [];
   t.mock.method(BigQuery.prototype, 'query', async ({ query, params }) => {
-    if (query.startsWith('SELECT * FROM `test-project.booking_system.bookings`')) return [[...records.values()]];
+    if (query.startsWith('SELECT * FROM `test-project.booking_system.bookings`')) {
+      if (params?.id) {
+        assert.match(query, /WHERE booking_id = @id/);
+        checkInLookups.push(params.id);
+        return [[records.get(params.id)].filter(Boolean)];
+      }
+      return [[...records.values()]];
+    }
+    if (query.startsWith('BEGIN TRANSACTION') && 'expectedCheckIn' in params) {
+      const record = records.get(params.bookingId);
+      assert.equal(record.checked_in_at || '', params.expectedCheckIn);
+      Object.assign(record, { checked_in_at: params.checkedInAt, checked_in_by: params.checkedInBy, status_notes: params.statusNotes });
+      return [[]];
+    }
     if (query.startsWith('BEGIN TRANSACTION') && params.where_booking_id) {
       if (params.where_booking_id === failingBooking) throw new Error('Simulated concurrent update');
       const record = records.get(params.where_booking_id);
@@ -64,9 +78,9 @@ test('bulk historical actions require confirmation and preserve ineligible or co
     expiresAt: Date.now() + 60000,
   })).toString('base64url');
   const signature = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
-  const request = async (body, authenticated = true) => {
+  const request = async (body, authenticated = true, view = 'customer-visits-bulk') => {
     const req = Readable.from([Buffer.from(JSON.stringify({ bookingIds: displayedIds, ...body }))]);
-    Object.assign(req, { method: 'POST', query: { view: 'customer-visits-bulk' }, headers: {
+    Object.assign(req, { method: 'POST', query: { view }, headers: {
       host: 'test.example', origin: 'https://test.example', 'content-type': 'application/json',
       cookie: authenticated ? `mtt_owner_session=${payload}.${signature}` : '',
     } });
@@ -100,4 +114,16 @@ test('bulk historical actions require confirmation and preserve ineligible or co
   for (const record of [future, noShow, cancelled, issued, other, unselected]) assert.ok(!record.checked_in_at);
   const retry = await request({ email: 'bulk@example.com', action: 'check-in', confirmed: true });
   assert.equal(retry.data.updated, 0);
+
+  const checkIn = (bookingId, checkedIn) => request({ bookingId, checkedIn }, true, 'check-in');
+  const saved = await checkIn(unselected.booking_id, true);
+  assert.equal(saved.code, 200);
+  assert.equal(unselected.checked_in_at, saved.data.checkedInAt);
+  assert.match(unselected.status_notes, /Checked in by/);
+  assert.equal((await checkIn(unselected.booking_id, true)).data.alreadyCheckedIn, true);
+  assert.equal((await checkIn(cancelled.booking_id, true)).code, 409);
+  assert.equal((await checkIn('missing', true)).code, 404);
+  assert.equal((await checkIn(unselected.booking_id, false)).code, 200);
+  assert.equal(unselected.checked_in_at, '');
+  assert.deepEqual(checkInLookups, [unselected.booking_id, unselected.booking_id, cancelled.booking_id, 'missing', unselected.booking_id]);
 });

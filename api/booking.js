@@ -6420,8 +6420,12 @@ export default async function handler(req, res) {
       if (!bookingId || bookingId.length > 100) return res.status(400).json({ message: 'A valid booking ID is required.' });
       if (typeof req.body?.checkedIn !== 'boolean') return res.status(400).json({ message: 'Choose whether to check the client in or undo the check-in.' });
       const bigquery = getBigQueryClient();
-      const result = await bqFetchBookingRows(bigquery);
-      const row = result.data.values.find((candidate) => candidate[0] === bookingId && candidate[0] !== 'Booking ID');
+      await ensureBookingsTable(bigquery);
+      const [records] = await bigquery.query({
+        query: `SELECT * FROM ${bookingsTableRef()} WHERE booking_id = @id ORDER BY created_at ASC`,
+        params: { id: bookingId },
+      });
+      const row = records.map(bookingRowArrayFromRecord).find((candidate) => candidate[0] === bookingId && candidate[0] !== 'Booking ID');
       if (!row) return res.status(404).json({ message: 'Booking was not found.' });
       const allowedBranches = await getDashboardBranchNames(sheets, dashboardSession);
       if (allowedBranches && !allowedBranches.has(String(row[4] || '').trim().toLowerCase())) {

@@ -7867,7 +7867,6 @@ function AdminPortal({
               setBookings((current) => current.map((item) => item.id === bookingId ? { ...item, ...checkIn } : item));
               setSelectedCalendarEvent((current) => current?.booking?.id === bookingId
                 ? { ...current, booking: { ...current.booking, ...checkIn } } : current);
-              await loadBookingsFromBackend();
             }}
           />
       {bookingEditNotice && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900">{tr(bookingEditNotice)}</p>}
