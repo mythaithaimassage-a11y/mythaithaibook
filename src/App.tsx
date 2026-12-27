@@ -7651,8 +7651,6 @@ function AdminPortal({
     { id: 'work-schedule', label: 'Schedule & time off', icon: CalendarClock, section: dashboardUser.role === 'owner' ? 'Workspace' : 'Manage' },
     { id: 'patient-history', label: 'Patients', icon: UserRound, section: 'Manage' },
     { id: 'customer-profiles', label: 'Customer profiles', icon: UserRound, section: 'Manage' },
-    { id: 'wix-contacts', label: 'Wix contacts import', icon: Upload, section: 'Manage' },
-    { id: 'wix-bookings', label: 'Wix bookings import', icon: Database, section: 'Manage' },
     { id: 'packages', label: 'Package tracking', icon: Layers, section: 'Grow' },
     { id: 'therapist-approvals', label: 'Therapist approvals', icon: UserCheck, section: 'Manage', badge: pendingTherapistAccounts.length },
     { id: 'dashboard-users', label: 'Dashboard access', icon: ShieldCheck, section: 'Manage' },
@@ -8065,7 +8063,19 @@ function AdminPortal({
             onDelete={dashboardUser.role === 'owner' ? deleteBooking : undefined} deletingId={deletingBookingId} loading={isLoadingBookings} />
           {dashboardUser.role === 'owner' && <details className="rounded-xl border border-slate-200 text-xs text-slate-500">
             <summary className="cursor-pointer px-4 py-3 font-semibold">{tr("Booking history tools")}</summary>
-            <div className="px-3 pb-3"><ClearBookingHistory onCleared={loadBookingsFromBackend} /></div>
+            <div className="space-y-3 px-3 pb-3">
+              <div className="grid gap-2 sm:grid-cols-2">
+                <button type="button" onClick={() => setActiveTab('wix-contacts')} className="flex min-h-11 items-center gap-2 rounded-xl border border-slate-200 px-3 py-2 text-left font-semibold text-slate-700 hover:bg-slate-50">
+                  <Upload aria-hidden="true" className="h-4 w-4 shrink-0" />
+                  {tr("Wix contacts import")}
+                </button>
+                <button type="button" onClick={() => setActiveTab('wix-bookings')} className="flex min-h-11 items-center gap-2 rounded-xl border border-slate-200 px-3 py-2 text-left font-semibold text-slate-700 hover:bg-slate-50">
+                  <Database aria-hidden="true" className="h-4 w-4 shrink-0" />
+                  {tr("Wix bookings import")}
+                </button>
+              </div>
+              <ClearBookingHistory onCleared={loadBookingsFromBackend} />
+            </div>
           </details>}
         </div>
       )}

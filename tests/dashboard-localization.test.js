@@ -91,7 +91,7 @@ test('owner navigation retains each section once and identifies the current page
   const menu = html.match(/<nav id="mobile-dashboard-menu"[\s\S]*?<\/nav>/)?.[0];
   assert.ok(menu);
   for (const section of ['Workspace', 'Manage', 'Grow']) assert.match(menu, new RegExp(`aria-label="${section}"`));
-  assert.equal((menu.match(/<button /g) || []).length, 19);
+  assert.equal((menu.match(/<button /g) || []).length, 18);
   assert.equal((menu.match(/aria-current="page"/g) || []).length, 1);
   assert.doesNotMatch(menu, /Events &amp; bookings/);
   assert.doesNotMatch(html, /Events &amp; bookings/);
@@ -99,6 +99,10 @@ test('owner navigation retains each section once and identifies the current page
   assert.match(menu, /Sales &amp; reports/);
   assert.match(menu, /Dashboard access/);
   assert.match(menu, /Therapist approvals/);
+  assert.doesNotMatch(menu, /Wix contacts import|Wix bookings import/);
+  const historyTools = html.match(/<details class="rounded-xl border border-slate-200 text-xs text-slate-500">[\s\S]*?<\/details>/)?.[0];
+  assert.match(historyTools, /Wix contacts import/);
+  assert.match(historyTools, /Wix bookings import/);
   assert.doesNotMatch(render('schedule', 'en'), /<nav id="mobile-dashboard-menu"/);
   const thai = render('schedule', 'th', { mobileNavOpen: true });
   assert.match(thai, /ทางลัดแผงควบคุมเจ้าของ/);
@@ -316,7 +320,7 @@ test('branch migration button is shown only until BigQuery becomes the source of
 });
 
 test('all staff roles get icon-first mobile shortcuts without gaining unauthorized sections', () => {
-  for (const [role, sections] of [['owner', 19], ['branch_manager', 6], ['branch_receptionist', 4]]) {
+  for (const [role, sections] of [['owner', 18], ['branch_manager', 6], ['branch_receptionist', 4]]) {
     const html = render('schedule', 'en', { compactCalendar: true, mobileNavOpen: true }, {
       dashboardUser: { role, branchIds: ['1'] },
     });
@@ -448,7 +452,7 @@ test('marketing exposes loyalty tiers and configurable monthly frequency in both
 });
 
 test('expanded mobile calendar retains one permission-filtered navigation and menu inside its panel', () => {
-  for (const [role, sections] of [['owner', 19], ['branch_manager', 6], ['branch_receptionist', 4]]) {
+  for (const [role, sections] of [['owner', 18], ['branch_manager', 6], ['branch_receptionist', 4]]) {
     const html = render('calendar', 'en', { compactCalendar: true, calendarFullscreen: true, mobileNavOpen: true }, {
       dashboardUser: { role, branchIds: ['1'] },
     });
