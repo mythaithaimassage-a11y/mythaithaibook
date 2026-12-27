@@ -99,6 +99,7 @@ test('owner navigation retains each section once and identifies the current page
   assert.match(menu, /Sales &amp; reports/);
   assert.match(menu, /Dashboard access/);
   assert.match(menu, /Therapist approvals/);
+  for (const subsection of ['Operations', 'Customers', 'Administration']) assert.match(menu, new RegExp(`<summary[^>]*>[\\s\\S]*?${subsection}`));
   assert.doesNotMatch(menu, /Wix contacts import|Wix bookings import/);
   const historyTools = html.match(/<details class="rounded-xl border border-slate-200 text-xs text-slate-500">[\s\S]*?<\/details>/)?.[0];
   assert.match(historyTools, /Wix contacts import/);
@@ -107,17 +108,22 @@ test('owner navigation retains each section once and identifies the current page
   const thai = render('schedule', 'th', { mobileNavOpen: true });
   assert.match(thai, /ทางลัดแผงควบคุมเจ้าของ/);
   assert.match(thai, /เมนูทั้งหมด/);
+  assert.match(thai, /งานปฏิบัติการ/);
+  assert.match(thai, /ลูกค้า/);
+  assert.match(thai, /การดูแลระบบ/);
 });
 
 test('owner sidebar groups less-used pages and retains approval badges', () => {
   const html = render('schedule', 'en', { therapistAccounts: [{ id: 'pending', status: 'pending' }] });
   const sidebar = html.match(/<nav aria-label="Owner dashboard navigation"[\s\S]*?<\/nav>/)[0];
-  const groups = [...sidebar.matchAll(/<details([^>]*)>[\s\S]*?<summary[^>]*>([\s\S]*?)<\/summary>/g)];
-  assert.equal(groups.length, 2);
-  assert.ok(groups.every((group) => !/\bopen\b/.test(group[1])));
-  assert.match(groups[0][2], /Manage/);
-  assert.match(groups[0][2], />1<\/span>/);
-  assert.match(groups[1][2], /Grow/);
+  assert.equal((sidebar.match(/<details[^>]*class="group mb-2"/g) || []).length, 2);
+  assert.doesNotMatch(sidebar.match(/<details[^>]*class="group mb-2"[^>]*>/g).join(''), /\bopen\b/);
+  assert.match(sidebar, /<summary[^>]*>[\s\S]*?Manage/);
+  assert.match(sidebar, /<summary[^>]*>[\s\S]*?Operations/);
+  assert.match(sidebar, /<summary[^>]*>[\s\S]*?Customers/);
+  assert.match(sidebar, /<summary[^>]*>[\s\S]*?Administration/);
+  assert.match(sidebar, />1<\/span>/);
+  assert.match(sidebar, /<summary[^>]*>[\s\S]*?Grow/);
   assert.match(sidebar, /Booking Calendar/);
   const workspace = sidebar.split('<details')[0];
   const labels = ['Home', 'Booking Calendar', 'Schedule &amp; time off', 'Loyalty program'];
@@ -128,6 +134,7 @@ test('owner sidebar groups less-used pages and retains approval badges', () => {
   assert.doesNotMatch(sidebar, /Quick actions/);
   const expanded = render('services', 'en', { sidebarOpenSections: { Manage: true } }).match(/<nav aria-label="Owner dashboard navigation"[\s\S]*?<\/nav>/)[0];
   assert.match(expanded, /<details open=""[\s\S]*?Service catalogue/);
+  assert.match(expanded, /<details open=""[\s\S]*?Operations/);
   assert.match(expanded, /aria-current="page"/);
   const staff = render('schedule', 'en', {}, { dashboardUser: { role: 'branch_manager', branchIds: ['1'] } }).match(/<nav aria-label="Owner dashboard navigation"[\s\S]*?<\/nav>/)[0];
   assert.doesNotMatch(staff, /<details/);
@@ -151,10 +158,20 @@ test('owner sidebar groups toggle and open for the current page', () => {
     return predicate(node) ? node : walk(node.props?.children, predicate);
   };
   const tree = () => { index = 0; effects = []; return InteractivePortal({ ...props, lang: 'en' }); };
-  const group = (root, name) => walk(root, (node) => node.type === 'details' && walk(node.props.children, (child) => child.type === 'span' && child.props.children === name));
+  const group = (root, name) => walk(root, (node) => {
+    const summary = Array.isArray(node.props?.children) ? node.props.children[0] : node.props?.children;
+    return node.type === 'details' && walk(summary, (child) => child.type === 'span' && child.props.children === name);
+  });
   let root = tree();
   effects.find((effect) => effect.toString().includes('activeNavigationSection'))();
   assert.equal(group(root, 'Manage').props.open, false);
+  assert.equal(group(root, 'Operations').props.open, false);
+  group(root, 'Operations').props.onToggle({ currentTarget: { open: true } });
+  root = tree();
+  assert.equal(group(root, 'Operations').props.open, true);
+  group(root, 'Operations').props.onToggle({ currentTarget: { open: false } });
+  root = tree();
+  assert.equal(group(root, 'Operations').props.open, false);
   group(root, 'Manage').props.onToggle({ currentTarget: { open: true } });
   root = tree();
   assert.equal(group(root, 'Manage').props.open, true);
@@ -166,6 +183,8 @@ test('owner sidebar groups toggle and open for the current page', () => {
   effects.find((effect) => effect.toString().includes('activeNavigationSection'))();
   assert.equal(values.sidebarOpenSections.Grow, true);
   assert.equal(group(tree(), 'Grow').props.open, true);
+  values.activeTab = 'services';
+  assert.equal(group(tree(), 'Operations').props.open, true);
 });
 
 test('weekly schedules and time off open focused dialogs and cancel without changing staff', () => {

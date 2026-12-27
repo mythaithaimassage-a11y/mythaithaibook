@@ -7643,18 +7643,18 @@ function AdminPortal({
   const adminNavigation = [
     { id: 'schedule', label: 'Home', icon: Home, section: 'Workspace' },
     { id: 'calendar', label: 'Booking Calendar', icon: CalendarDays, section: 'Workspace' },
-    { id: 'alerts', label: 'Alerts', icon: Bell, section: dashboardUser.role === 'owner' ? 'Manage' : 'Workspace', badge: upcomingAlertsCount },
-    { id: 'reports', label: 'Sales & reports', icon: BarChart3, section: dashboardUser.role === 'owner' ? 'Manage' : 'Workspace' },
-    { id: 'services', label: 'Service catalogue', icon: Layers, section: 'Manage' },
-    { id: 'staff', label: 'Staff', icon: Users, section: 'Manage' },
-    { id: 'branches', label: 'Branches', icon: MapPin, section: 'Manage' },
-    { id: 'work-schedule', label: 'Schedule & time off', icon: CalendarClock, section: dashboardUser.role === 'owner' ? 'Workspace' : 'Manage' },
-    { id: 'patient-history', label: 'Patients', icon: UserRound, section: 'Manage' },
-    { id: 'customer-profiles', label: 'Customer profiles', icon: UserRound, section: 'Manage' },
+    { id: 'alerts', label: 'Alerts', icon: Bell, section: dashboardUser.role === 'owner' ? 'Manage' : 'Workspace', subsection: 'Operations', badge: upcomingAlertsCount },
+    { id: 'reports', label: 'Sales & reports', icon: BarChart3, section: dashboardUser.role === 'owner' ? 'Manage' : 'Workspace', subsection: 'Operations' },
+    { id: 'services', label: 'Service catalogue', icon: Layers, section: 'Manage', subsection: 'Operations' },
+    { id: 'staff', label: 'Staff', icon: Users, section: 'Manage', subsection: 'Operations' },
+    { id: 'branches', label: 'Branches', icon: MapPin, section: 'Manage', subsection: 'Operations' },
+    { id: 'work-schedule', label: 'Schedule & time off', icon: CalendarClock, section: dashboardUser.role === 'owner' ? 'Workspace' : 'Manage', subsection: 'Operations' },
+    { id: 'patient-history', label: 'Patients', icon: UserRound, section: 'Manage', subsection: 'Customers' },
+    { id: 'customer-profiles', label: 'Customer profiles', icon: UserRound, section: 'Manage', subsection: 'Customers' },
     { id: 'packages', label: 'Package tracking', icon: Layers, section: 'Grow' },
-    { id: 'therapist-approvals', label: 'Therapist approvals', icon: UserCheck, section: 'Manage', badge: pendingTherapistAccounts.length },
-    { id: 'dashboard-users', label: 'Dashboard access', icon: ShieldCheck, section: 'Manage' },
-    { id: 'business-profile', label: 'Business profile', icon: Building, section: 'Manage' },
+    { id: 'therapist-approvals', label: 'Therapist approvals', icon: UserCheck, section: 'Manage', subsection: 'Administration', badge: pendingTherapistAccounts.length },
+    { id: 'dashboard-users', label: 'Dashboard access', icon: ShieldCheck, section: 'Manage', subsection: 'Administration' },
+    { id: 'business-profile', label: 'Business profile', icon: Building, section: 'Manage', subsection: 'Administration' },
     { id: 'loyalty', label: 'Loyalty program', icon: Award, section: 'Workspace' },
     { id: 'marketing', label: 'Email marketing', icon: Megaphone, section: 'Grow' },
     { id: 'google-ads', label: 'Google Ads', icon: TrendingUp, section: 'Grow' },
@@ -7670,6 +7670,47 @@ function AdminPortal({
   });
   const navigationSections = ['Workspace', 'Manage', 'Grow'].filter((section) => visibleAdminNavigation.some((item) => item.section === section));
   const activeNavigationSection = visibleAdminNavigation.find((item) => item.id === activeTab)?.section;
+  const renderNavigationItems = (items, section, mobile = false) => {
+    const standaloneItems = [];
+    const subsections = new Map();
+    items.forEach((item) => {
+      const subsection = dashboardUser.role === 'owner' && section === 'Manage' ? item.subsection : undefined;
+      if (!subsection) {
+        standaloneItems.push(item);
+        return;
+      }
+      if (!subsections.has(subsection)) subsections.set(subsection, []);
+      subsections.get(subsection).push(item);
+    });
+    const renderItem = (item) => {
+      const Icon = item.icon;
+      const selected = activeTab === item.id;
+      return mobile
+        ? <button key={item.id} type="button" aria-label={tr(item.label)} title={tr(item.label)} aria-current={selected ? 'page' : undefined} onClick={() => { setActiveTab(item.id); setMobileNavOpen(false); }} className={`flex min-h-11 items-center gap-2 rounded-xl px-3 py-3 text-left text-sm font-semibold ${selected ? 'bg-emerald-950 text-white' : 'bg-slate-50 text-slate-700 hover:bg-slate-100'}`}><Icon aria-hidden="true" className="h-4 w-4 shrink-0" /><span className="min-w-0 break-words">{tr(item.label)}</span>{item.badge > 0 && <span className="ml-auto rounded-full bg-amber-400 px-1.5 text-[10px] font-bold text-slate-950">{item.badge}</span>}</button>
+        : <button key={item.id} onClick={() => { setActiveTab(item.id); setMobileNavOpen(false); }} aria-current={selected ? 'page' : undefined} className={`group flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-xs font-medium transition ${selected ? 'bg-white/10 text-white shadow-sm' : 'text-slate-400 hover:bg-white/[0.06] hover:text-white'}`}><Icon className={`h-4 w-4 shrink-0 ${selected ? 'text-emerald-300' : 'text-slate-500 group-hover:text-slate-300'}`} /><span className="flex-1">{tr(item.label)}</span>{item.badge > 0 && <span className="rounded-full bg-amber-400 px-1.5 py-0.5 text-[10px] font-bold text-slate-950">{item.badge}</span>}{selected && <span className="h-1.5 w-1.5 rounded-full bg-emerald-300" />}</button>;
+    };
+    return <>
+      {standaloneItems.map(renderItem)}
+      {[...subsections].map(([name, subsectionItems]) => {
+        const key = `${section}:${name}`;
+        const badge = subsectionItems.reduce((total, item) => total + (item.badge || 0), 0);
+        const open = Boolean(sidebarOpenSections[key]) || subsectionItems.some((item) => item.id === activeTab);
+        return <details key={name} open={open} onToggle={(event) => {
+          const nextOpen = event.currentTarget.open;
+          setSidebarOpenSections((current) => current[key] === nextOpen ? current : { ...current, [key]: nextOpen });
+        }} className={mobile ? 'group col-span-full rounded-xl border border-slate-200 bg-white/70' : 'group rounded-lg'}>
+          <summary className={`flex min-h-10 cursor-pointer list-none items-center gap-2 px-3 text-xs font-semibold [&::-webkit-details-marker]:hidden ${mobile ? 'text-slate-700' : 'text-slate-400 hover:bg-white/[0.06] hover:text-white'}`}>
+            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-slate-500 transition-transform group-open:rotate-90" />
+            <span className="flex-1">{tr(name)}</span>
+            {badge > 0 && <span className="rounded-full bg-amber-400 px-1.5 py-0.5 text-[10px] font-bold text-slate-950">{badge}</span>}
+          </summary>
+          <div className={mobile ? 'grid grid-cols-2 gap-2 p-2 sm:grid-cols-3' : 'space-y-1 px-2 pb-1'}>
+            {subsectionItems.map(renderItem)}
+          </div>
+        </details>;
+      })}
+    </>;
+  };
   useEffect(() => {
     if (dashboardUser.role === 'owner' && activeTab !== 'schedule' && activeNavigationSection && activeNavigationSection !== 'Workspace') {
       setSidebarOpenSections((current) => ({ ...current, [activeNavigationSection]: true }));
@@ -7715,10 +7756,7 @@ function AdminPortal({
         <section key={section} aria-label={tr(section)}>
           <h2 className="mb-2 px-2 text-xs font-bold uppercase tracking-wider text-slate-500">{tr(section)}</h2>
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-            {visibleAdminNavigation.filter((item) => item.section === section).map((item) => {
-              const Icon = item.icon;
-              return <button key={item.id} type="button" aria-label={tr(item.label)} title={tr(item.label)} aria-current={activeTab === item.id ? 'page' : undefined} onClick={() => { setActiveTab(item.id); setMobileNavOpen(false); }} className={`flex min-h-11 items-center gap-2 rounded-xl px-3 py-3 text-left text-sm font-semibold ${activeTab === item.id ? 'bg-emerald-950 text-white' : 'bg-slate-50 text-slate-700 hover:bg-slate-100'}`}><Icon aria-hidden="true" className="h-4 w-4 shrink-0" /><span className="min-w-0 break-words">{tr(item.label)}</span>{item.badge > 0 && <span className="ml-auto rounded-full bg-amber-400 px-1.5 text-[10px] font-bold text-slate-950">{item.badge}</span>}</button>;
-            })}
+            {renderNavigationItems(visibleAdminNavigation.filter((item) => item.section === section), section, true)}
           </div>
         </section>
       ))}
@@ -7776,25 +7814,7 @@ function AdminPortal({
           {navigationSections.map((section) => {
             const items = visibleAdminNavigation.filter((item) => item.section === section);
             const badge = items.reduce((total, item) => total + (item.badge || 0), 0);
-            const links = <div className="space-y-1">
-                {items.map((item, index) => {
-                  const Icon = item.icon;
-                  const selected = activeTab === item.id && !visibleAdminNavigation.slice(0, visibleAdminNavigation.indexOf(item)).some((prior) => prior.id === item.id && prior.section === section);
-                  return (
-                    <button
-                      key={`${item.section}-${item.label}-${index}`}
-                      onClick={() => { setActiveTab(item.id); setMobileNavOpen(false); }}
-                      aria-current={selected ? 'page' : undefined}
-                      className={`group flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-xs font-medium transition ${selected ? 'bg-white/10 text-white shadow-sm' : 'text-slate-400 hover:bg-white/[0.06] hover:text-white'}`}
-                    >
-                      <Icon className={`h-4 w-4 shrink-0 ${selected ? 'text-emerald-300' : 'text-slate-500 group-hover:text-slate-300'}`} />
-                      <span className="flex-1">{tr(item.label)}</span>
-                      {item.badge > 0 && <span className="rounded-full bg-amber-400 px-1.5 py-0.5 text-[10px] font-bold text-slate-950">{item.badge}</span>}
-                      {selected && <span className="h-1.5 w-1.5 rounded-full bg-emerald-300" />}
-                    </button>
-                  );
-                })}
-              </div>;
+            const links = <div className="space-y-1">{renderNavigationItems(items, section)}</div>;
             if (dashboardUser.role === 'owner' && section !== 'Workspace') return (
               <details key={section} open={Boolean(sidebarOpenSections[section])} onToggle={(event) => { const open = event.currentTarget.open; setSidebarOpenSections((current) => current[section] === open ? current : { ...current, [section]: open }); }} className="group mb-2">
                 <summary className="flex min-h-11 cursor-pointer list-none items-center gap-3 rounded-lg px-3 text-xs font-semibold text-slate-300 hover:bg-white/[0.06] hover:text-white [&::-webkit-details-marker]:hidden"><ChevronRight className="h-4 w-4 shrink-0 text-slate-500 transition-transform group-open:rotate-90" /><span className="flex-1">{tr(section)}</span>{badge > 0 && <span className="rounded-full bg-amber-400 px-1.5 py-0.5 text-[10px] font-bold text-slate-950">{badge}</span>}</summary>
