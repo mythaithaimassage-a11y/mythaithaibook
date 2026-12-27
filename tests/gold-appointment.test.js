@@ -398,14 +398,21 @@ test('Gold membership must have valid start and end dates containing the appoint
   const source = readFileSync(new URL('../api/booking.js', import.meta.url), 'utf8');
   const start = source.indexOf('function isValidMembershipDate(');
   const end = source.indexOf('function loyaltyHoursBalance(', start);
-  const active = vm.runInNewContext(`${source.slice(start, end)}\nisMembershipActive`, { Date });
+  const { isMembershipActive, isRewardVisitOnOrAfterEnrollment } = vm.runInNewContext(
+    `${source.slice(start, end)}\n({ isMembershipActive, isRewardVisitOnOrAfterEnrollment })`, { Date },
+  );
   const member = ['', '', '', '', '', 'gold', '', '2026-12-31', '', '', '', '2026-12-01'];
-  assert.equal(active(member, '2026-12-01'), true);
-  assert.equal(active(member, '2026-12-31'), true);
-  assert.equal(active(member, '2026-11-30'), false);
-  assert.equal(active(member, '2027-01-01'), false);
+  assert.equal(isMembershipActive(member, '2026-12-01'), true);
+  assert.equal(isMembershipActive(member, '2026-12-31'), true);
+  assert.equal(isMembershipActive(member, '2026-11-30'), false);
+  assert.equal(isMembershipActive(member, '2027-01-01'), false);
   member[11] = '';
-  assert.equal(active(member, '2026-12-20'), false);
+  assert.equal(isMembershipActive(member, '2026-12-20'), false);
+  assert.equal(isRewardVisitOnOrAfterEnrollment('gold', '2026-12-01', '2026-11-30'), false);
+  assert.equal(isRewardVisitOnOrAfterEnrollment('gold', '2026-12-01', '2026-12-01'), true);
+  assert.equal(isRewardVisitOnOrAfterEnrollment('gold', '2026-12-01', '2026-12-02'), true);
+  assert.equal(isRewardVisitOnOrAfterEnrollment('gold', '', '2026-12-20'), false);
+  assert.equal(isRewardVisitOnOrAfterEnrollment('regular', '', '2026-11-30'), true);
 });
 
 test('a visit with an earlier Hot Stone redemption can still earn points once completed and paid', async () => {
@@ -417,6 +424,11 @@ test('a visit with an earlier Hot Stone redemption can still earn points once co
   const member = ['member@example.com', 'Customer', '', '', '', 'gold', '', '2099-12-31', '', '', '', '2020-01-01'];
   const ledger = [['stone', 'member@example.com', 'MTT-1', 'HOTSTONE', '0', '0', '', new Date().toISOString(), '0', '']];
   const queries = [];
+  const dateHelpersStart = source.indexOf('function isValidMembershipDate(');
+  const dateHelpersEnd = source.indexOf('function loyaltyHoursBalance(', dateHelpersStart);
+  const dateHelpers = vm.runInNewContext(
+    `${source.slice(dateHelpersStart, dateHelpersEnd)}\n({ isValidMembershipDate, isRewardVisitOnOrAfterEnrollment })`, { Date },
+  );
   const run = vm.runInNewContext(`(async (req, res) => { const view = 'loyalty-award'; ${source.slice(start, end)} })`, {
     getLoyaltySettings: async () => ({ enabled: true, pointsPerSession: 100, membershipPlans: { gold: { freeHotStonePerMonth: 1 } } }),
     getBigQueryClient: () => ({ query: async (query) => { queries.push(query); } }),
@@ -425,6 +437,7 @@ test('a visit with an earlier Hot Stone redemption can still earn points once co
     normalizeLoyaltyEmail: (value) => String(value || '').trim().toLowerCase(),
     readPackageUsage: () => false, isAppointmentCompleteByTime: () => true,
     isRewardEligibleSession: () => true, pointsForSessionDuration: () => 100,
+    ...dateHelpers,
     loyaltyTableRef: (name) => `\`${name}\``, bookingsTableRef: () => '`bookings`',
     getBusinessProfile: async () => ({ businessName: 'Clinic' }),
     createGmailApi: () => ({}), sendFormattedLoyaltyEmail: async () => {},
@@ -432,6 +445,11 @@ test('a visit with an earlier Hot Stone redemption can still earn points once co
   });
   const req = { method: 'POST', body: { bookingId: 'MTT-1' } };
   const res = { status(code) { this.code = code; return this; }, json(data) { this.data = data; return this; } };
+  booking[7] = '2019-12-31';
+  await run(req, res);
+  assert.equal(res.code, 409);
+  assert.match(res.data.message, /on or after their enrollment date/);
+  booking[7] = '2020-01-01';
   await run(req, res);
   assert.equal(res.code, 200);
   assert.equal(res.data.points, 100);

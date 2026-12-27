@@ -3549,6 +3549,13 @@ function isValidMembershipDate(value) {
   return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 }
 
+function isRewardVisitOnOrAfterEnrollment(membershipType, paidFrom, visitDate) {
+  if (String(membershipType || '').trim().toLowerCase() !== 'gold') return true;
+  const enrollmentDate = String(paidFrom || '');
+  const date = String(visitDate || '');
+  return isValidMembershipDate(enrollmentDate) && isValidMembershipDate(date) && date >= enrollmentDate;
+}
+
 function isMembershipActive(member, today = new Date().toISOString().slice(0, 10)) {
   const type = String(member?.[5] || 'regular').toLowerCase();
   const paidFrom = String(member?.[11] || '');
@@ -7614,7 +7621,9 @@ export default async function handler(req, res) {
         const goldStoneNeedsScan = member?.membershipType === 'gold' &&
           /hot stone add-?on/i.test(String(row[5] || '')) && !hotStoneBookingIds.has(bookingKey) &&
           !String(row[25] || '').includes('Gold card scanned by ');
-        return email && member && isAppointmentCompleteByTime(row[7], row[8], durationMinutes) &&
+        return email && member &&
+          isRewardVisitOnOrAfterEnrollment(member.membershipType, member.paidFrom, row[7]) &&
+          isAppointmentCompleteByTime(row[7], row[8], durationMinutes) &&
           !earnedBookingIds.has(bookingKey) && !usedBookingIds.has(bookingKey) && !goldStoneNeedsScan &&
           (hasPlatinumHours || (fullyPaid && paidAmount > 0));
       }).map((row) => {
@@ -8567,6 +8576,9 @@ export default async function handler(req, res) {
       const memberRows = (membersResult.data.values || []).slice(1);
       const member = memberRows.find((row) => normalizeLoyaltyEmail(row[0]) === email);
       if (!member) return res.status(409).json({ message: 'This customer is not enrolled in the loyalty program.' });
+      if (!isRewardVisitOnOrAfterEnrollment(member[5], member[11], booking[7])) {
+        return res.status(409).json({ message: 'Gold members can only earn points for visits on or after their enrollment date.' });
+      }
       const ledgerRows = (ledgerResult.data.values || []).slice(1);
       if (ledgerRows.some((row) => ['EARN', 'USE'].includes(row[3]) && normalizeLoyaltyEmail(row[1]) === email && String(row[2] || '') === bookingId)) {
         return res.status(200).json({ alreadyAwarded: true, bookingId });
