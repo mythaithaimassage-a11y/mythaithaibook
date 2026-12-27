@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { UserRound, UsersRound } from 'lucide-react';
+import { BarChart3, CalendarDays, ChevronRight, ClipboardList, Search, UserRound, UsersRound } from 'lucide-react';
 import CustomerVisits, { type Visit } from './CustomerVisits';
 import { useTranslation } from './localization';
 
@@ -107,68 +107,95 @@ export default function CustomerProfiles({ onPrintReceipt }: { onPrintReceipt: (
   const services = new Map<string, number>();
   rangeVisits.forEach((visit) => services.set(visit.serviceName, (services.get(visit.serviceName) || 0) + 1));
   const favorite = [...services.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
-  const input = 'mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm';
+  const input = 'mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 shadow-sm outline-none transition focus:border-emerald-600 focus:ring-4 focus:ring-emerald-100';
 
-  return <section className="space-y-4">
-    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-      <h2 className="text-lg font-bold text-slate-950">{tr('Customer profiles')}</h2>
-      <label className="mt-3 block text-xs font-bold text-slate-700">{tr('Search existing customers by name, email or phone')}
-        <input value={search} maxLength={150} onChange={(event) => { setSearch(event.target.value); setSelected(null); setProfile(null); }} className={input} />
-      </label>
-      {searching && <p role="status" className="mt-2 text-xs">{tr('Searching customers...')}</p>}
-      {!selected && customers.length > 0 && <div className="mt-2 divide-y rounded-lg border border-slate-200">{customers.map((customer) =>
-        <button type="button" key={`${customer.email}|${customer.phone}|${customer.name}`} onClick={() => { setProfile(null); setSelected(customer); setSearch(customer.name || customer.email || customer.phone); setCustomers([]); }}
-          className="block w-full px-3 py-2 text-left text-sm hover:bg-emerald-50">
-          <span className="flex items-center gap-2 font-semibold text-slate-900">
-            {customer.kind === 'together' ? <UsersRound aria-hidden="true" className="h-4 w-4 text-violet-700" /> : <UserRound aria-hidden="true" className="h-4 w-4 text-emerald-700" />}
-            {customer.name || customer.email || customer.phone}
+  return <section className="space-y-5">
+    <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <div className="border-b border-emerald-100 bg-gradient-to-r from-emerald-50 via-white to-white px-5 py-5 sm:px-6">
+        <div className="flex items-center gap-3">
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-emerald-800 text-white shadow-sm"><UsersRound aria-hidden="true" className="h-5 w-5" /></span>
+          <h2 className="text-xl font-bold tracking-tight text-slate-950">{tr('Customer profiles')}</h2>
+        </div>
+      </div>
+      <div className="p-5 sm:p-6">
+        <label className="block text-xs font-bold text-slate-700">{tr('Search existing customers by name, email or phone')}
+          <span className="relative mt-2 block">
+            <Search aria-hidden="true" className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input value={search} maxLength={150} onChange={(event) => { setSearch(event.target.value); setSelected(null); setProfile(null); }} className={`${input} mt-0 py-3 pl-11`} />
           </span>
-          <span className={`mt-1 inline-block rounded-full px-2 py-0.5 text-[10px] font-bold ${customer.kind === 'together' ? 'bg-violet-100 text-violet-900' : 'bg-emerald-100 text-emerald-900'}`}>{tr(customer.kind === 'together' ? 'Previously booked together' : 'Individual')}</span>
-          {customer.inferred && <span className="ml-2 text-[11px] text-slate-600">{tr('Name from a shared booking · confirm details')}</span>}
-          <span className="block text-xs text-slate-500">{[customer.email, customer.phone].filter(Boolean).join(' / ')}</span>
+        </label>
+      {searching && <p role="status" className="mt-3 text-xs text-slate-500">{tr('Searching customers...')}</p>}
+      {!selected && customers.length > 0 && <div className="mt-3 space-y-2">{customers.map((customer) =>
+        <button type="button" key={`${customer.email}|${customer.phone}|${customer.name}`} onClick={() => { setProfile(null); setSelected(customer); setSearch(customer.name || customer.email || customer.phone); setCustomers([]); }}
+          className="group flex w-full items-center gap-3 rounded-xl border border-slate-200 bg-white p-3 text-left text-sm transition hover:border-emerald-200 hover:bg-emerald-50/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 sm:p-4">
+          <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${customer.kind === 'together' ? 'bg-violet-100 text-violet-700' : 'bg-emerald-100 text-emerald-700'}`}>
+            {customer.kind === 'together' ? <UsersRound aria-hidden="true" className="h-5 w-5" /> : <UserRound aria-hidden="true" className="h-5 w-5" />}
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block break-words font-bold text-slate-900">{customer.name || customer.email || customer.phone}</span>
+            <span className={`mt-1 inline-block rounded-full px-2 py-0.5 text-[10px] font-bold ${customer.kind === 'together' ? 'bg-violet-100 text-violet-900' : 'bg-emerald-100 text-emerald-900'}`}>{tr(customer.kind === 'together' ? 'Previously booked together' : 'Individual')}</span>
+            {customer.inferred && <span className="ml-2 text-[11px] text-slate-600">{tr('Name from a shared booking · confirm details')}</span>}
+            <span className="mt-1 block break-words text-xs text-slate-500">{[customer.email, customer.phone].filter(Boolean).join(' / ')}</span>
+          </span>
+          <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-slate-400 transition group-hover:text-emerald-700" />
         </button>)}</div>}
-      {!selected && search.trim() && !searching && !customers.length && !error && <p className="mt-2 text-xs text-slate-500">{tr('No matching customers.')}</p>}
+      {!selected && search.trim() && !searching && !customers.length && !error && <p className="mt-3 rounded-xl bg-slate-50 p-4 text-sm text-slate-500">{tr('No matching customers.')}</p>}
+      </div>
     </div>
-    {error && <div role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{tr(error)} {selected && <button type="button" onClick={() => setRefresh((value) => value + 1)} className="underline">{tr('Reload profile')}</button>}</div>}
-    {selected && !profile && !error && <p role="status">{tr('Loading customer profile...')}</p>}
+    {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">{tr(error)} {selected && <button type="button" onClick={() => setRefresh((value) => value + 1)} className="font-semibold underline">{tr('Reload profile')}</button>}</div>}
+    {selected && !profile && !error && <p role="status" className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-slate-600">{tr('Loading customer profile...')}</p>}
     {selected && profile && <>
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <h3 className="text-lg font-bold">{selected.name || selected.email || selected.phone}</h3>
-        <p className="text-sm text-slate-500">{[selected.email, selected.phone].filter(Boolean).join(' / ')}</p>
-        <p className="mt-2 text-xs text-slate-600">{tr('Visit history, memos and membership use the contact details and may include other people sharing them.')}</p>
-        <form onSubmit={save} className="mt-4 space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-4">
-          <label className="block text-sm font-bold">{tr('Customer memo · staff only')}
+      <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <div className="flex items-start gap-4 bg-gradient-to-r from-slate-950 to-emerald-900 px-5 py-6 text-white sm:px-6">
+          <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-white/20 bg-white/10">
+            {selected.kind === 'together' ? <UsersRound aria-hidden="true" className="h-6 w-6" /> : <UserRound aria-hidden="true" className="h-6 w-6" />}
+          </span>
+          <div className="min-w-0">
+            <h3 className="break-words text-xl font-bold">{selected.name || selected.email || selected.phone}</h3>
+            <p className="mt-1 break-words text-sm text-emerald-100">{[selected.email, selected.phone].filter(Boolean).join(' / ')}</p>
+            <p className="mt-3 max-w-3xl text-xs leading-relaxed text-emerald-100">{tr('Visit history, memos and membership use the contact details and may include other people sharing them.')}</p>
+          </div>
+        </div>
+        <div className="grid gap-5 p-5 sm:p-6 lg:grid-cols-2">
+        <form onSubmit={save} className="space-y-3 rounded-2xl border border-amber-200 bg-amber-50/60 p-4 sm:p-5">
+          <label className="block text-sm font-bold text-slate-900">{tr('Customer memo · staff only')}
             <textarea rows={3} maxLength={2000} value={note} onChange={(event) => setNote(event.target.value)} className={input} />
           </label>
-          <p className="text-xs text-slate-600">{tr('Active memos appear to staff when booking and opening appointments. Do not include medical information.')}</p>
-          <label className="flex items-center gap-2 text-sm font-semibold"><input type="checkbox" checked={active} onChange={(event) => setActive(event.target.checked)} />{tr('Show this memo on appointments')}</label>
-          <button type="submit" disabled={busy || (note === profile.note && active === profile.active)} className="rounded-lg bg-emerald-900 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">{tr(busy ? 'Saving...' : 'Save customer memo')}</button>
+          <p className="text-xs leading-relaxed text-slate-600">{tr('Active memos appear to staff when booking and opening appointments. Do not include medical information.')}</p>
+          <label className="flex items-center gap-2 text-sm font-semibold text-slate-700"><input type="checkbox" checked={active} onChange={(event) => setActive(event.target.checked)} className="h-4 w-4 accent-emerald-800" />{tr('Show this memo on appointments')}</label>
+          <button type="submit" disabled={busy || (note === profile.note && active === profile.active)} className="rounded-xl bg-emerald-800 px-4 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-emerald-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50">{tr(busy ? 'Saving...' : 'Save customer memo')}</button>
           {notice && <p role="status" className="text-xs text-emerald-800">{tr(notice)}</p>}
         </form>
-        <div className="mt-4">
-          <h4 className="text-sm font-bold">{tr('Removed memo history')}</h4>
-          {profile.memoHistory.length === 0 ? <p className="mt-1 text-xs text-slate-500">{tr('No removed memos yet.')}</p> :
-            <ul className="mt-2 space-y-2">{profile.memoHistory.map((entry, index) => <li key={`${entry.removed_at}|${index}`} className="rounded-lg border border-slate-200 p-3 text-sm">
+        <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5">
+          <h4 className="flex items-center gap-2 text-sm font-bold text-slate-900"><ClipboardList aria-hidden="true" className="h-4 w-4 text-emerald-700" />{tr('Removed memo history')}</h4>
+          {profile.memoHistory.length === 0 ? <p className="mt-3 text-xs text-slate-500">{tr('No removed memos yet.')}</p> :
+            <ul className="mt-3 space-y-2">{profile.memoHistory.map((entry, index) => <li key={`${entry.removed_at}|${index}`} className="rounded-xl border border-slate-200 bg-white p-3 text-sm">
               <p className="whitespace-pre-wrap break-words">{entry.note}</p>
               <p className="mt-1 text-xs text-slate-500">{tr('Removed')}: {new Date(entry.removed_at).toLocaleString(locale)}{entry.removed_by ? ` · ${entry.removed_by}` : ''}</p>
             </li>)}</ul>}
         </div>
+        </div>
       </div>
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <h3 className="font-bold">{tr('Visit frequency')}</h3>
-        <p className="mt-1 text-xs text-slate-500">{tr('Past appointments only; cancelled and no-show appointments are excluded.')}</p>
-        <div className="mt-3 flex flex-wrap gap-3">
-          <label className="text-xs font-bold">{tr('From year')}<select value={fromYear} onChange={(event) => { const year = Number(event.target.value); setFromYear(year); if (year > toYear) setToYear(year); }} className={input}>{years.map((year) => <option key={year}>{year}</option>)}</select></label>
-          <label className="text-xs font-bold">{tr('To year')}<select value={toYear} onChange={(event) => { const year = Number(event.target.value); setToYear(year); if (year < fromYear) setFromYear(year); }} className={input}>{years.map((year) => <option key={year}>{year}</option>)}</select></label>
+      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+        <div className="flex items-start gap-3">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-100 text-emerald-800"><BarChart3 aria-hidden="true" className="h-5 w-5" /></span>
+          <div>
+            <h3 className="text-lg font-bold text-slate-950">{tr('Visit frequency')}</h3>
+            <p className="mt-1 text-xs leading-relaxed text-slate-500">{tr('Past appointments only; cancelled and no-show appointments are excluded.')}</p>
+          </div>
         </div>
-        <div className="mt-4 grid gap-2 sm:grid-cols-3">
-          {[[tr('Visits in selected years'), String(rangeVisits.length)], [tr('Last visit'), visits[0]?.date || '—'], [tr('Most booked service'), favorite ? tr(favorite) : '—'], [tr('Loyalty'), engagement?.loyalty || tr('Not found or unavailable')]].map(([label, value]) => <div key={label} className="rounded-lg bg-emerald-50 p-3"><span className="block text-xs text-slate-600">{label}</span><strong className="text-sm">{value}</strong></div>)}
+        <div className="mt-5 flex flex-wrap gap-3">
+          <label className="text-xs font-bold text-slate-700">{tr('From year')}<select value={fromYear} onChange={(event) => { const year = Number(event.target.value); setFromYear(year); if (year > toYear) setToYear(year); }} className={input}>{years.map((year) => <option key={year}>{year}</option>)}</select></label>
+          <label className="text-xs font-bold text-slate-700">{tr('To year')}<select value={toYear} onChange={(event) => { const year = Number(event.target.value); setToYear(year); if (year < fromYear) setFromYear(year); }} className={input}>{years.map((year) => <option key={year}>{year}</option>)}</select></label>
         </div>
-        <div className="mt-4 overflow-x-auto"><table className="w-full min-w-[700px] text-center text-xs">
-          <thead><tr><th className="p-2 text-left">{tr('Year')}</th>{Array.from({ length: 12 }, (_, month) => <th key={month} className="p-2">{new Intl.DateTimeFormat(locale, { month: 'short', timeZone: 'UTC' }).format(new Date(Date.UTC(2020, month, 1)))}</th>)}</tr></thead>
-          <tbody>{Array.from({ length: toYear - fromYear + 1 }, (_, index) => fromYear + index).map((year) => <tr key={year} className="border-t"><th className="p-2 text-left">{year}</th>{Array.from({ length: 12 }, (_, month) => {
+        <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+          {[[tr('Visits in selected years'), String(rangeVisits.length)], [tr('Last visit'), visits[0]?.date || '—'], [tr('Most booked service'), favorite ? tr(favorite) : '—'], [tr('Loyalty'), engagement?.loyalty || tr('Not found or unavailable')]].map(([label, value]) => <div key={label} className="rounded-2xl border border-emerald-100 bg-gradient-to-br from-emerald-50 to-white p-4"><span className="block text-xs font-semibold text-slate-600">{label}</span><strong className="mt-2 block break-words text-base text-emerald-950">{value}</strong></div>)}
+        </div>
+        <div className="mt-5 overflow-x-auto rounded-xl border border-slate-200"><table className="w-full min-w-[700px] text-center text-xs">
+          <thead className="bg-slate-50 text-slate-600"><tr><th className="p-3 text-left"><span className="inline-flex items-center gap-1"><CalendarDays aria-hidden="true" className="h-3.5 w-3.5" />{tr('Year')}</span></th>{Array.from({ length: 12 }, (_, month) => <th key={month} className="p-3">{new Intl.DateTimeFormat(locale, { month: 'short', timeZone: 'UTC' }).format(new Date(Date.UTC(2020, month, 1)))}</th>)}</tr></thead>
+          <tbody>{Array.from({ length: toYear - fromYear + 1 }, (_, index) => fromYear + index).map((year) => <tr key={year} className="border-t border-slate-100"><th className="p-3 text-left text-slate-800">{year}</th>{Array.from({ length: 12 }, (_, month) => {
             const key = `${year}-${String(month + 1).padStart(2, '0')}`;
-            return <td key={key} className="p-2">{rangeVisits.filter((visit) => visit.date.startsWith(key)).length}</td>;
+            return <td key={key} className="p-3 text-slate-600">{rangeVisits.filter((visit) => visit.date.startsWith(key)).length}</td>;
           })}</tr>)}</tbody>
         </table></div>
       </div>
