@@ -503,6 +503,17 @@ who share them. Cancelled and
 no-show appointments and future appointments are excluded from the frequency
 counts. Staff history is limited to assigned branches.
 
+Visit history offers separate **Check in all past visits** and **Mark all past
+visits paid** actions. Staff must verify attendance or full payment before
+confirming; these actions do not collect payments. They only affect displayed
+visits whose scheduled end has passed, within the staff member's branch access.
+Cancelled visits, no-shows and visits with issued receipts are skipped; payment
+updates also skip packages and visits without a positive total. Unchanged,
+ineligible and failed visits are reported, and successful changes record the
+staff account and confirmation time. Shared contact details can include visits
+for multiple people, so review the entire displayed history before confirming.
+Existing receipt issuance requirements still apply.
+
 An optional customer memo can be saved and enabled or disabled independently.
 Active memos appear to dashboard staff when a customer is selected in quick
 booking and when an appointment is opened, including online bookings. Staff can

@@ -14,7 +14,7 @@ import { createBookingHistoryStore } from '../lib/booking-history.js';
 import { syncWixCalendarBatch } from '../lib/wix-calendar.js';
 import { searchBookingCustomers } from '../lib/customer-search.js';
 import { customerIdentity, customerProfileAccess, pastProfileVisits, ensureCustomerProfileTable } from '../lib/customer-profile.js';
-import { customerStatement, statementEmail, statementMimeMessage } from '../lib/customer-statement.js';
+import { customerStatement, isPastStatementVisit, statementEmail, statementMimeMessage } from '../lib/customer-statement.js';
 import { customerTypeForBooking } from '../lib/customer-type.js';
 import { loyaltyCompanyDirectory } from '../lib/loyalty-companies.js';
 import { isCoupleCandidate, branchesMatch } from '../lib/couple-pairing.js';
@@ -5705,7 +5705,7 @@ export default async function handler(req, res) {
         bigquery, bookingsTableRef(), req.query?.since, branches, undefined, bookingActivityTableRef(),
       ));
     }
-    if (['manual-booking', 'edit-booking', 'issue-receipt', 'mark-paid', 'check-in', 'staff-cancel-booking', 'gold-appointment'].includes(view)) {
+    if (['manual-booking', 'edit-booking', 'issue-receipt', 'mark-paid', 'check-in', 'customer-visits-bulk', 'staff-cancel-booking', 'gold-appointment'].includes(view)) {
       res.setHeader('Cache-Control', 'no-store');
       if (!dashboardSession) return res.status(401).json({ message: 'Dashboard sign-in required' });
       if (!isSameOriginRequest(req)) return res.status(403).json({ message: 'Request origin is not allowed' });
@@ -5756,7 +5756,7 @@ export default async function handler(req, res) {
     ) {
       return res.status(403).json({ message: 'This dashboard role does not have access to that information or action.' });
     }
-    if (view === 'mark-paid' && !['owner', 'branch_manager', 'branch_receptionist'].includes(dashboardSession?.role)) {
+    if (['mark-paid', 'customer-visits-bulk'].includes(view) && !['owner', 'branch_manager', 'branch_receptionist'].includes(dashboardSession?.role)) {
       return res.status(dashboardSession ? 403 : 401).json({ message: 'A branch manager or owner sign-in is required for this action.' });
     }
     if (['appointment-alerts-audience', 'appointment-alerts-send'].includes(view) &&
@@ -6353,6 +6353,65 @@ export default async function handler(req, res) {
         params: { bookingId, expectedNote, note },
       });
       return res.status(200).json({ bookingId, bookingNote: note });
+    }
+
+    if (view === 'customer-visits-bulk') {
+      if (req.method !== 'POST') return res.status(405).json({ message: 'Method Not Allowed' });
+      const { action, confirmed, email, phone, bookingIds } = req.body || {};
+      if (!['check-in', 'mark-paid'].includes(action) || confirmed !== true) {
+        return res.status(400).json({ message: 'Choose and confirm the bulk action.' });
+      }
+      if (!Array.isArray(bookingIds) || !bookingIds.length || bookingIds.length > 2000 ||
+          bookingIds.some((id) => typeof id !== 'string' || !id.trim() || id.length > 100)) {
+        return res.status(400).json({ message: 'Reload the visit history and select valid visits.' });
+      }
+      const selectedIds = new Set(bookingIds);
+      const bigquery = getBigQueryClient();
+      const result = await bqFetchBookingRows(bigquery);
+      const rows = result.data.values || [];
+      const branches = await getDashboardBranchNames(sheets, dashboardSession);
+      const statement = customerStatement(rows, { email, phone }, branches);
+      const rowsById = new Map(rows.map((row) => [String(row[0]), row]));
+      const now = new Date();
+      const failures = [];
+      let updated = 0, skipped = 0;
+      for (const visit of statement.visits) {
+        if (!selectedIds.has(String(visit.bookingId))) continue;
+        selectedIds.delete(String(visit.bookingId));
+        const row = rowsById.get(String(visit.bookingId));
+        if (!isPastStatementVisit(visit, CALENDAR_TIME_ZONE, now) || row[18] ||
+            (action === 'check-in' ? row[29] : !(Number(row[11]) > 0) || Number(row[10]) + 0.005 >= Number(row[11]))) {
+          skipped++;
+          continue;
+        }
+        try {
+          if (action === 'mark-paid' && (visit.package || /"packageUsage"\s*:/.test(String(row[14] || '')) || historicalPackageVisit(row[0], row[5], row[14]))) {
+            skipped++;
+            continue;
+          }
+          const staff = dashboardSession.name || dashboardSession.email;
+          const audit = action === 'check-in'
+            ? `Historical check-in confirmed by ${dashboardSession.email} at ${now.toISOString()}.`
+            : `Historical payment in full confirmed by ${dashboardSession.email} at ${now.toISOString()}.`;
+          const fields = { statusNotes: `${row[25] || ''}${row[25] ? '\n' : ''}${audit}` };
+          if (action === 'check-in') {
+            fields.checkedInAt = now.toISOString();
+            fields.checkedInBy = staff;
+          } else {
+            const total = Number(row[11]);
+            const discount = bookingDiscount(row);
+            fields.paidAmount = total;
+            if (discount) fields.receiptReconciliation = JSON.stringify({ ...discount, adjustedPaid: total, originalPaid: discount.originalTotal });
+          }
+          await bqUpdateBookingFields(bigquery, String(visit.bookingId), fields, null, row);
+          updated++;
+        } catch (error) {
+          console.error('Customer visit bulk update failed:', error);
+          failures.push({ bookingId: visit.bookingId, message: error.message || 'Update failed.' });
+        }
+      }
+      skipped += selectedIds.size;
+      return res.status(200).json({ updated, skipped, failures });
     }
 
     if (view === 'check-in') {

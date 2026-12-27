@@ -1,4 +1,10 @@
 export const componentThai: Record<string, string> = {
+  'Check in all past visits': 'เช็กอินการเข้ารับบริการที่ผ่านมาทั้งหมด',
+  'Mark all past visits paid': 'ระบุว่าการเข้ารับบริการที่ผ่านมาทั้งหมดชำระแล้ว',
+  'Confirm these past visits really took place? This checks in eligible visits in this shared history. Future visits, no-shows and issued receipts are skipped.': 'ยืนยันว่าการเข้ารับบริการที่ผ่านมาเหล่านี้เกิดขึ้นจริงหรือไม่ ระบบจะเช็กอินรายการที่เข้าเกณฑ์ในประวัติที่ใช้ร่วมกันนี้ โดยข้ามนัดหมายในอนาคต ผู้ไม่มาตามนัด และรายการที่ออกใบเสร็จแล้ว',
+  'Have you verified that full payment was received for every eligible past visit in this shared history? This records the full balance as paid. Future visits, no-shows, packages and issued receipts are skipped.': 'คุณตรวจสอบแล้วหรือไม่ว่าได้รับชำระเต็มจำนวนสำหรับทุกรายการที่ผ่านมาในประวัติที่ใช้ร่วมกันนี้ ระบบจะบันทึกยอดคงเหลือว่าชำระแล้ว โดยข้ามนัดหมายในอนาคต ผู้ไม่มาตามนัด แพ็กเกจ และรายการที่ออกใบเสร็จแล้ว',
+  'Updated {updated} visit(s); skipped {skipped}.': 'อัปเดต {updated} รายการ ข้าม {skipped} รายการ',
+  'Some visits could not be updated:': 'ไม่สามารถอัปเดตบางรายการได้:',
   'Customer profiles': 'ข้อมูลลูกค้า',
   'Customer memo · staff only': 'บันทึกลูกค้า · สำหรับพนักงานเท่านั้น',
   'Unable to load customer memo.': 'ไม่สามารถโหลดบันทึกลูกค้าได้',

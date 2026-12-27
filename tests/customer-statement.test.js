@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { customerStatement, statementEmail } from '../lib/customer-statement.js';
+import { customerStatement, isPastStatementVisit, statementEmail } from '../lib/customer-statement.js';
 
 const row = (id, email, date, status = 'Completed', branch = 'Central', total = 100) => {
   const values = new Array(32).fill('');
@@ -21,6 +21,21 @@ test('statement email escapes customer content', () => {
   const statement = customerStatement(rows, { email: 'ann@x.com' });
   statement.customerName = '<b>Ann</b>';
   assert.ok(!statementEmail(statement, { businessName: 'Clinic' }).html.includes('<b>Ann'));
+});
+
+test('bulk historical actions only include valid appointments whose treatment has ended', () => {
+  const now = new Date('2026-07-01T15:00:00Z');
+  const visit = { date: '2026-07-01', time: '10:00 AM', durationMinutes: 60, status: 'Confirmed' };
+  const past = (changes) => isPastStatementVisit({ ...visit, ...changes }, 'America/Toronto', now);
+  assert.equal(past({}), true);
+  assert.equal(past({ time: '10:01 AM' }), false);
+  assert.equal(past({ time: '11:00' }), false);
+  assert.equal(past({ date: '2026-07-02' }), false);
+  assert.equal(past({ date: '2026-02-30' }), false);
+  assert.equal(past({ time: '25:00' }), false);
+  assert.equal(past({ durationMinutes: 0 }), false);
+  assert.equal(past({ status: 'No Show' }), false);
+  assert.equal(past({ status: 'Cancelled' }), false);
 });
 
 test('package purchases show session 1 of N with full payment and linked visits show balance with nothing due', async () => {

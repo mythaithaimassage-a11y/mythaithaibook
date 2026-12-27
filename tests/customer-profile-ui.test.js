@@ -10,8 +10,8 @@ import ts from 'typescript';
 function harness(file, fetch, confirm = () => true) {
   const source = readFileSync(new URL(`../src/${file}.tsx`, import.meta.url), 'utf8');
   const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
-  const states = [], effects = [], pending = [], timers = [];
-  let stateIndex = 0, effectIndex = 0;
+  const states = [], effects = [], callbacks = [], pending = [], timers = [];
+  let stateIndex = 0, effectIndex = 0, callbackIndex = 0;
   const hooks = {
     ...React,
     useState(initial) {
@@ -26,6 +26,11 @@ function harness(file, fetch, confirm = () => true) {
         effects[index] = { deps, cleanup: callback() };
       });
     },
+    useCallback(callback, deps) {
+      const index = callbackIndex++;
+      if (!callbacks[index] || deps.some((value, i) => value !== callbacks[index].deps[i])) callbacks[index] = { callback, deps };
+      return callbacks[index].callback;
+    },
   };
   const module = { exports: {} };
   vm.runInNewContext(compiled, {
@@ -34,8 +39,9 @@ function harness(file, fetch, confirm = () => true) {
     clearTimeout() {},
     require(specifier) {
       if (specifier === 'react') return hooks;
-      if (specifier === './localization') return { useTranslation: () => ({ translate: (text) => text, locale: 'en-CA' }) };
+      if (specifier === './localization') return { useTranslation: () => ({ translate: (text, values) => values ? text.replace(/\{(\w+)\}/g, (_, key) => values[key]) : text, locale: 'en-CA', formatTime: (time) => time }) };
       if (specifier === './CustomerVisits') return { __esModule: true, default: () => null };
+      if (specifier === './ResponsiveTable') return { __esModule: true, default: ({ children }) => children };
       return createRequire(import.meta.url)(specifier);
     },
   });
@@ -45,13 +51,39 @@ function harness(file, fetch, confirm = () => true) {
     return predicate(node) ? node : walk(node.props?.children, predicate);
   };
   return {
-    render(props) { stateIndex = effectIndex = 0; const tree = module.exports.default(props); pending.splice(0).forEach((fn) => fn()); return tree; },
+    render(props) { stateIndex = effectIndex = callbackIndex = 0; const tree = module.exports.default(props); pending.splice(0).forEach((fn) => fn()); return tree; },
     find(tree, predicate) { return walk(tree, predicate); },
     runTimers() { timers.splice(0).forEach((fn) => fn()); },
   };
 }
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 const ok = (body) => ({ ok: true, json: async () => body });
+
+test('visit history bulk controls require confirmation and report partial failures', async () => {
+  const requests = [];
+  let confirmed = false;
+  const visit = { bookingId: 'VISIT-1', date: '2025-01-01', time: '10:00 AM', serviceName: 'Thai', branchName: 'Central', paid: 0, total: 100 };
+  const ui = harness('CustomerVisits', async (url, options) => {
+    requests.push({ url, options });
+    if (options?.method === 'POST') return ok({ updated: 1, skipped: 2, failures: [{ bookingId: 'VISIT-2', message: 'Changed; retry' }] });
+    return ok({ statement: { visits: [visit], totalAmount: 100, totalPaid: 0 }, businessProfile: {} });
+  }, () => confirmed);
+  const props = { email: 'ann@example.com', phone: '', onPrintReceipt() {} };
+  ui.render(props);
+  await settle();
+  let tree = ui.render(props);
+  ui.find(tree, (node) => node.type === 'button' && node.props.children === 'Check in all past visits').props.onClick();
+  assert.equal(requests.filter((request) => request.options?.method === 'POST').length, 0);
+  confirmed = true;
+  ui.find(tree, (node) => node.type === 'button' && node.props.children === 'Mark all past visits paid').props.onClick();
+  await settle();
+  tree = ui.render(props);
+  const posted = requests.find((request) => request.options?.method === 'POST');
+  assert.deepEqual(JSON.parse(posted.options.body), { email: props.email, phone: '', action: 'mark-paid', confirmed: true, bookingIds: ['VISIT-1'] });
+  assert.ok(ui.find(tree, (node) => node.props?.role === 'status' && node.props.children === 'Updated 1 visit(s); skipped 2.'));
+  assert.ok(ui.find(tree, (node) => node.props?.role === 'alert' && node.props.children.includes('VISIT-2: Changed; retry')));
+  assert.equal(requests.filter((request) => !request.options?.method).length, 2);
+});
 
 test('active memo alerts staff; disabled notes and failed lookups do not show the memo', async () => {
   let result = { active: true, note: 'Free hot stone' };

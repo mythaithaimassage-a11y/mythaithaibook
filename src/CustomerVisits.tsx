@@ -108,6 +108,24 @@ export default function CustomerVisits({ email, phone, onPrintReceipt, onBookAga
     else onPrintReceipt(receipt);
     await load();
   });
+  const bulk = (action: 'check-in' | 'mark-paid') => {
+    const prompt = action === 'check-in'
+      ? 'Confirm these past visits really took place? This checks in eligible visits in this shared history. Future visits, no-shows and issued receipts are skipped.'
+      : 'Have you verified that full payment was received for every eligible past visit in this shared history? This records the full balance as paid. Future visits, no-shows, packages and issued receipts are skipped.';
+    if (!window.confirm(tr(prompt))) return;
+    void run(action, async () => {
+      let result: { updated: number; skipped: number; failures: Array<{ bookingId: string; message: string }> };
+      try {
+        result = await post('customer-visits-bulk', { email, phone, action, confirmed: true, bookingIds: visits.map((visit) => visit.bookingId) });
+      } finally {
+        await load();
+      }
+      setNotice(tr('Updated {updated} visit(s); skipped {skipped}.', { updated: result.updated, skipped: result.skipped }));
+      if (result.failures.length) {
+        setError(`${tr('Some visits could not be updated:')} ${result.failures.map((failure) => `${failure.bookingId}: ${failure.message}`).join('; ')}`);
+      }
+    });
+  };
 
   const visits = data?.statement.visits || [];
   const last = visits[0];
@@ -134,6 +152,10 @@ export default function CustomerVisits({ email, phone, onPrintReceipt, onBookAga
       {notice && <p role="status" className="rounded-lg bg-emerald-100 p-2 text-xs text-emerald-900">{tr(notice)}</p>}
       {!loading && data && !visits.length && <p className="text-xs text-stone-500">{tr('No previous visits found for this customer.')}</p>}
       {visits.length > 0 && <>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={`${button} px-3 text-xs font-semibold`} disabled={Boolean(busy) || loading} onClick={() => bulk('check-in')}>{tr('Check in all past visits')}</button>
+          <button type="button" className={`${button} px-3 text-xs font-semibold`} disabled={Boolean(busy) || loading} onClick={() => bulk('mark-paid')}>{tr('Mark all past visits paid')}</button>
+        </div>
         <div className="max-h-80 overflow-auto rounded-xl border border-stone-200 bg-white">
           <ResponsiveTable className="w-full text-left text-xs">
             <thead className="sticky top-0 bg-emerald-800 text-[10px] uppercase tracking-wide text-white"><tr>{['Date', 'Service', 'Therapist', 'Amount', 'Paid', 'Receipt'].map((label) => <th key={label} className="p-2">{tr(label)}</th>)}</tr></thead>
