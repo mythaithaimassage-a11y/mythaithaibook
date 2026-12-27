@@ -147,11 +147,11 @@ test('Gold cards require staff activation, email digital cards, and support repe
   assert.match(api, /crypto\.randomBytes\(32\)\.toString\('base64url'\)/);
   assert.match(api, /'loyalty-gold-cards', 'google-reviews'/);
   assert.match(api, /goldCardToken && \(membershipType !== 'gold'/);
-  assert.match(api, /claimLoyaltyGoldCard\(goldCardToken, email, now\)/);
+  assert.match(api, /claimLoyaltyGoldCard\(goldCardToken, email, now, memberId\)/);
   assert.match(api, /const staffAccess = \['owner', 'branch_manager', 'branch_receptionist'\]\.includes\(dashboardSession\?\.role\)/);
   assert.match(api, /const isScannedGoldCardClaim = req\.body\?\.membershipType === 'gold'/);
   assert.match(api, /Staff can only activate unassigned Gold cards\./);
-  assert.match(api, /\.\.\.\(staffAccess \? \{ member: \{ name: member\[1\]/);
+  assert.match(api, /\.\.\.\(staffAccess \? \{ member: \{ memberId: loyaltyMemberId\(member\), name: member\[1\]/);
   assert.match(api, /getGoldCardUrl\(req, assignedGoldCard\.token\)/);
   assert.match(api, /actionUrl: type === 'gold' \? member\.goldCardUrl/);
   assert.match(api, /view === 'loyalty-card-booking'/);
@@ -182,12 +182,12 @@ test('Gold member dashboard includes linked card ID and URL', async () => {
     readFile(new URL('../src/App.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../api/booking.js', import.meta.url), 'utf8'),
   ]);
-  assert.match(api, /bqLoyaltyValuesGet\('LoyaltyGoldCards!A:F'\)/);
-  assert.match(api, /const activeGoldCardsByEmail = new Map\(\)/);
+  assert.match(api, /bqLoyaltyValuesGet\('LoyaltyGoldCards!A:G'\)/);
+  assert.match(api, /const goldCardsByMemberId = new Map\(\)/);
   assert.match(api, /const membershipType = String\(row\[5\] \|\| 'regular'\)\.trim\(\)\.toLowerCase\(\)/);
   assert.match(api, /goldCardUrl = goldCardStatus === 'active'[\s\S]*?getGoldCardUrl\(req, goldCard\.row\[1\]\)/);
-  assert.match(app, /member\.goldCardId \? tr\("Card ID: \{value0\}"/);
-  assert.match(app, /href=\{member\.goldCardUrl\}[\s\S]*?Open Gold card/);
+  assert.match(app, /member\.goldCards\?\.length/);
+  assert.match(app, /href=\{card\.url\}[\s\S]*?Open Gold card/);
   assert.match(app, /No Gold memberships are recorded yet\./);
 });
 

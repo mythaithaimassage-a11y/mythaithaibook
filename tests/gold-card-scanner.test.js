@@ -254,6 +254,7 @@ test('automatic enrollment uses an available card, reuses an existing card, or c
     const assign = vm.runInNewContext(`(async () => { ${api.slice(start, end)} return assignedGoldCard; })`, {
       membershipType: 'gold', goldCardToken: '', autoAssignGoldCard: true,
       goldCardRows: [['header'], ...rows], email: 'member@example.com', now: 'now', member: {}, req: {},
+      memberId: 'member@example.com',
       normalizeLoyaltyEmail: (value) => value || '',
       assignAvailableGoldCard: async () => { calls.push('claim'); return scenario === 'available' ? { cardId: 'available', token } : null; },
       createUniqueGoldCard: () => { calls.push('generate'); return { cardId: 'new', token }; },

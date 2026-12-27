@@ -2544,7 +2544,10 @@ function GoldCardPortal({ token, branches, services, therapists, sheetsWebhookUr
   const staffAccess = cardData?.access === 'staff';
   const canManageRewards = cardData?.canManageRewards === true;
   const memberEmail = member?.email || '';
-  const eligibleVisits = (staffDashboard?.eligibleBookings || []).filter((item) => item.email === memberEmail);
+  const memberId = member?.memberId || cardData?.memberId || '';
+  const eligibleVisits = (staffDashboard?.eligibleBookings || []).filter((item) =>
+    item.memberId ? item.memberId === memberId : item.email === memberEmail,
+  );
 
   useEffect(() => {
     if (!bookingPrefill) return undefined;
@@ -2590,7 +2593,7 @@ function GoldCardPortal({ token, branches, services, therapists, sheetsWebhookUr
       const response = await fetch('/api/booking?view=loyalty-award', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ bookingId: booking.id }),
+        body: JSON.stringify({ bookingId: booking.id, memberId: booking.memberId || memberId }),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.message || 'Unable to record this visit.');
@@ -3055,7 +3058,9 @@ function CustomerPortal({
     setMembershipCheckFailed(false);
     setMembershipCheckMessage('Checking membership eligibility…');
     try {
-      const response = await fetch(`/api/booking?${new URLSearchParams({ view: 'loyalty-eligibility', email, date: bookingData.date })}`, { cache: 'no-store' });
+      const response = await fetch(`/api/booking?${new URLSearchParams({
+        view: 'loyalty-eligibility', email, date: bookingData.date, name: bookingData.customer.name,
+      })}`, { cache: 'no-store' });
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || 'Could not check membership.');
       if (requestVersion !== membershipCheckVersion.current) return;
@@ -3155,7 +3160,8 @@ function CustomerPortal({
     const base = goldCoupleService ? Math.round(Number(goldCoupleService.price) * 200) / 100 : bookingData.service.price;
     const hotStoneBase = bookingData.hotStoneAddOn && hotStoneAddOnService ? hotStoneAddOnService.price : 0;
 
-    const serviceDiscount = Math.round((goldCoupleService ? Number(goldCoupleService.price) : base) * (membershipBenefit?.discountPercent || 0)) / 100;
+    const serviceDiscount = Math.round((goldCoupleService ? Number(goldCoupleService.price) *
+      (membershipBenefit?.discountCount || 1) : base) * (membershipBenefit?.discountPercent || 0)) / 100;
 
     let hotStoneDiscountAmount = 0;
     if (hotStoneBase > 0) {
@@ -5244,7 +5250,7 @@ function AdminPortal({
   const [isRemovingLoyaltyEntry, setIsRemovingLoyaltyEntry] = useState(false);
   const [isLedgerResetOpen, setIsLedgerResetOpen] = useState(false);
   const [ledgerResetScope, setLedgerResetScope] = useState('member');
-  const [ledgerResetEmail, setLedgerResetEmail] = useState('');
+  const [ledgerResetMemberId, setLedgerResetMemberId] = useState('');
   const [ledgerResetConfirm, setLedgerResetConfirm] = useState('');
   const [isClearingLedger, setIsClearingLedger] = useState(false);
   const [copyingPortalFor, setCopyingPortalFor] = useState('');
@@ -5768,14 +5774,14 @@ function AdminPortal({
   };
 
   const awardLoyaltyPoints = async (booking) => {
-    setLoyaltyActionId(booking.id);
+    setLoyaltyActionId(booking.memberId || booking.id);
     setLoyaltyError('');
     setLoyaltyNotice('');
     try {
       const response = await fetch('/api/booking?view=loyalty-award', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ bookingId: booking.id }),
+        body: JSON.stringify({ bookingId: booking.id, memberId: booking.memberId }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || `Server returned status ${response.status}`);
@@ -5791,7 +5797,7 @@ function AdminPortal({
   const redeemLoyaltyPoints = async (event) => {
     event.preventDefault();
     if (!selectedLoyaltyMember) return;
-    setLoyaltyActionId(selectedLoyaltyMember.email);
+    setLoyaltyActionId(selectedLoyaltyMember.memberId || selectedLoyaltyMember.email);
     setLoyaltyError('');
     setLoyaltyNotice('');
     try {
@@ -5800,6 +5806,7 @@ function AdminPortal({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           email: selectedLoyaltyMember.email,
+          memberId: selectedLoyaltyMember.memberId,
           points: Number(loyaltyRedeemPoints),
           bookingId: loyaltyRedeemBookingId,
         }),
@@ -5931,7 +5938,7 @@ function AdminPortal({
   const recordMembershipPayment = async (event) => {
     event.preventDefault();
     if (!selectedMembershipPayment || !membershipPaidFrom || !membershipPaidThrough) return;
-    setLoyaltyActionId(selectedMembershipPayment.email);
+    setLoyaltyActionId(selectedMembershipPayment.memberId || selectedMembershipPayment.email);
     setLoyaltyError('');
     setLoyaltyNotice('');
     try {
@@ -5940,6 +5947,7 @@ function AdminPortal({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           email: selectedMembershipPayment.email,
+          memberId: selectedMembershipPayment.membershipType === 'gold' ? selectedMembershipPayment.memberId : undefined,
           organization: selectedMembershipPayment.membershipType === 'silver' ? selectedMembershipPayment.organization : '',
           paidFrom: membershipPaidFrom,
           paidThrough: membershipPaidThrough,
@@ -5969,7 +5977,7 @@ function AdminPortal({
       const response = await fetch('/api/booking?view=loyalty-remove-member', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: memberPendingRemoval.email }),
+        body: JSON.stringify({ email: memberPendingRemoval.email, memberId: memberPendingRemoval.memberId }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || 'Unable to remove this member.');
@@ -5985,7 +5993,7 @@ function AdminPortal({
 
   const openLedgerReset = () => {
     setLedgerResetScope('member');
-    setLedgerResetEmail('');
+    setLedgerResetMemberId('');
     setLedgerResetConfirm('');
     setLoyaltyError('');
     setLoyaltyNotice('');
@@ -6002,7 +6010,7 @@ function AdminPortal({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           scope: ledgerResetScope,
-          email: ledgerResetScope === 'member' ? ledgerResetEmail : '',
+          memberId: ledgerResetScope === 'member' ? ledgerResetMemberId : '',
           confirm: ledgerResetScope === 'all' ? ledgerResetConfirm : '',
         }),
       });
@@ -6010,7 +6018,7 @@ function AdminPortal({
       if (!response.ok) throw new Error(data.message || 'Unable to clear the loyalty ledger.');
       setLoyaltyNotice(ledgerResetScope === 'all' ? message("Cleared all {value0} loyalty ledger entries. Every member's points and prepaid hours are now reset to zero.", { value0: data.clearedCount }) : message("Cleared {value0} ledger entr{value1} for {value2}. Their points and prepaid hours are now reset to zero.", { value0: data.clearedCount, value1: data.clearedCount === 1 ? message("y") : message("ies"), value2: data.email }));
       setIsLedgerResetOpen(false);
-      setLedgerResetEmail('');
+      setLedgerResetMemberId('');
       setLedgerResetConfirm('');
       await loadLoyaltyDashboard();
     } catch (error) {
@@ -9587,12 +9595,12 @@ function AdminPortal({
                       <thead className="bg-slate-50 text-xs font-semibold text-slate-500"><tr><th className="px-5 py-3">{tr("Member")}</th><th className="px-4 py-3">{tr("Visit")}</th><th className="px-4 py-3 text-right">{tr("Paid")}</th><th className="px-5 py-3 text-right">{tr("Points")}</th><th className="px-5 py-3 text-right">{tr("Action")}</th></tr></thead>
                       <tbody className="divide-y divide-slate-100">
                         {loyaltyDashboard.eligibleBookings.map((booking) => (
-                          <tr key={booking.id}>
-                            <td className="px-5 py-3 font-medium text-slate-900">{booking.customerName}<span className="mt-0.5 block text-[10px] font-normal text-slate-500">{booking.email}</span></td>
+                          <tr key={`${booking.id}:${booking.memberId || ''}`}>
+                            <td className="px-5 py-3 font-medium text-slate-900">{booking.memberName || booking.customerName}<span className="mt-0.5 block text-[10px] font-normal text-slate-500">{booking.email}</span></td>
                             <td className="px-4 py-3 text-slate-700">{booking.date}<span className="mt-0.5 block text-[10px] text-slate-500">{tr(booking.serviceName)} · {booking.id}</span></td>
                             <td className="px-4 py-3 text-right tabular-nums text-slate-700">${booking.paidAmount.toFixed(2)}</td>
                             <td className="px-5 py-3 text-right font-semibold text-indigo-800">{booking.points ? tr("+{value0} pts", { value0: booking.points }) : booking.hoursToUse ? tr("{value0} hrs", { value0: booking.hoursToUse.toFixed(2) }) : booking.freeHotStone ? tr("Free add-on") : '—'}</td>
-                            <td className="px-5 py-3 text-right"><button type="button" disabled={loyaltyActionId === booking.id || !loyaltySettings.enabled} onClick={() => awardLoyaltyPoints(booking)} className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-950 px-3 py-2 text-[11px] font-semibold text-white hover:bg-indigo-800 disabled:opacity-50"><CheckCircle2 className="h-3.5 w-3.5" />{loyaltyActionId === booking.id ? tr("Awarding…") : tr("Confirm & award")}</button></td>
+                            <td className="px-5 py-3 text-right"><button type="button" disabled={loyaltyActionId === (booking.memberId || booking.id) || !loyaltySettings.enabled} onClick={() => awardLoyaltyPoints(booking)} className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-950 px-3 py-2 text-[11px] font-semibold text-white hover:bg-indigo-800 disabled:opacity-50"><CheckCircle2 className="h-3.5 w-3.5" />{loyaltyActionId === (booking.memberId || booking.id) ? tr("Awarding…") : tr("Confirm & award")}</button></td>
                           </tr>
                         ))}
                       </tbody>
@@ -9649,7 +9657,7 @@ function AdminPortal({
                         <thead className="bg-slate-50 text-xs font-semibold text-slate-500"><tr><th className="px-5 py-3">{tr("Member")}</th><th className="px-4 py-3">{tr("Membership")}</th><th className="px-4 py-3">{tr("Eligibility")}</th><th className="px-4 py-3 text-right">{tr("Balance")}</th><th className="px-5 py-3 text-right">{tr("Actions")}</th></tr></thead>
                         <tbody className="divide-y divide-slate-100">
                           {filteredMembers.map((member) => (
-                            <tr key={member.email} className="hover:bg-slate-50">
+                            <tr key={member.memberId || member.email} className="hover:bg-slate-50">
                               <td className="px-5 py-3 font-medium text-slate-900">{member.name || tr("Member")}<span className="mt-0.5 block break-all text-[10px] font-normal text-slate-500">{member.email}</span></td>
                               <td className="px-4 py-3"><span className="text-xs font-semibold text-slate-800">{member.membershipType === 'gold' ? tr("Gold") : member.membershipType === 'platinum' ? tr("Platinum · Company") : member.membershipType === 'silver' ? tr("Legacy Silver · Corporate") : tr("Standard · {value0}", { value0: member.tier })}</span>{member.organization && <span className="mt-1 block text-xs text-slate-500">{member.organization}</span>}</td>
                               <td className="px-4 py-3 text-xs">{member.membershipType === 'regular' ? <span className="text-slate-500">{tr("Points program")}</span> : <span className={member.membershipActive ? 'font-semibold text-emerald-700' : 'font-semibold text-amber-700'}>{member.membershipActive ? tr("{value0}% off active", { value0: member.membershipDiscountPercent }) : member.membershipType === 'platinum' ? tr("Top-up required") : member.membershipType === 'gold' && !member.paidThrough ? tr("Gold request pending") : tr("Payment required")}</span>}</td>
@@ -9717,7 +9725,7 @@ function AdminPortal({
                   <div><p className="text-xs text-slate-500">{member.membershipType === 'platinum' ? tr("Shared hours") : tr("Lifetime earned")}</p><p className="mt-1 font-semibold text-slate-900">{member.membershipType === 'platinum' ? `${member.prepaidHoursBalance.toFixed(2)} ${tr("hrs shared")}` : `${member.lifetimePoints.toLocaleString(locale)} ${tr("pts")}`}</p></div>
                 </div>
                 {member.membershipType === 'platinum' && <p className="text-xs text-slate-600"><strong className={member.membershipActive ? 'text-emerald-700' : 'text-amber-700'}>{member.membershipActive ? tr("{value0}% off active", { value0: member.membershipDiscountPercent }) : tr("Top-up required")}</strong>{member.isPrimaryContact && <> · {tr("Primary contact")}</>}{member.companyContactEmail && <span className="mt-1 block break-all">{tr("Contact:")} {member.companyContactEmail}</span>}</p>}
-                {['gold', 'silver'].includes(member.membershipType) && <div className="text-xs text-slate-600"><p><strong className={member.membershipActive ? 'text-emerald-700' : 'text-amber-700'}>{member.membershipActive ? tr("{value0}% off active", { value0: member.membershipDiscountPercent }) : member.membershipType === 'gold' && !member.paidThrough ? tr("Gold request pending") : tr("Payment required")}</strong></p><p className="mt-1">{tr("Active:")} {member.paidFrom || tr("start not set")} – {member.paidThrough || tr("end not set")}{member.membershipType === 'gold' ? tr(" · Hot Stone add-on {value0} this month", { value0: member.freeHotStoneAvailable ? 'available' : 'used' }) : ''}</p>{member.membershipType === 'gold' && <p className="mt-1">{member.goldCardId ? tr("Card ID: {value0}", { value0: member.goldCardId }) : tr("No Gold card linked.")}{member.goldCardStatus && <> · {tr("Card {value0}", { value0: member.goldCardStatus })}</>}{member.goldCardUrl && <> · <a href={member.goldCardUrl} target="_blank" rel="noreferrer" className="font-semibold text-indigo-700 underline">{tr("Open Gold card")}</a></>}</p>}</div>}
+                {['gold', 'silver'].includes(member.membershipType) && <div className="text-xs text-slate-600"><p><strong className={member.membershipActive ? 'text-emerald-700' : 'text-amber-700'}>{member.membershipActive ? tr("{value0}% off active", { value0: member.membershipDiscountPercent }) : member.membershipType === 'gold' && !member.paidThrough ? tr("Gold request pending") : tr("Payment required")}</strong></p><p className="mt-1">{tr("Active:")} {member.paidFrom || tr("start not set")} – {member.paidThrough || tr("end not set")}{member.membershipType === 'gold' ? tr(" · Hot Stone add-on {value0} this month", { value0: member.freeHotStoneAvailable ? 'available' : 'used' }) : ''}</p>{member.membershipType === 'gold' && <div className="mt-1 space-y-1">{(member.goldCards?.length ? member.goldCards : member.goldCardUrl ? [{ cardId: member.goldCardId, status: member.goldCardStatus, url: member.goldCardUrl }] : []).length ? (member.goldCards?.length ? member.goldCards : [{ cardId: member.goldCardId, status: member.goldCardStatus, url: member.goldCardUrl }]).map((card) => <p key={card.cardId}>{tr("Card ID: {value0}", { value0: card.cardId })}{card.status && <> · {tr("Card {value0}", { value0: card.status })}</>}{card.url && <> · <a href={card.url} target="_blank" rel="noreferrer" className="font-semibold text-indigo-700 underline">{tr("Open Gold card")}</a></>}</p>) : <p>{tr("No Gold card linked.")}</p>}</div>}</div>}
                 {member.membershipType === 'platinum' && <details className="text-xs text-slate-600"><summary className="cursor-pointer font-semibold text-slate-700">{tr("More details")}</summary><p className="mt-2">{tr("Lifetime earned")}: {member.lifetimePoints.toLocaleString(locale)} {tr("pts")}</p><p className="mt-1">{tr("Hot Stone add-on discount ($)")}: ${Number(loyaltySettings.membershipPlans.platinum.hotStoneDiscount).toFixed(2)}</p></details>}
                 <div className="grid gap-2 sm:grid-cols-2">
                   <button type="button" disabled={!loyaltySettings.enabled || member.pointsBalance < loyaltySettings.redemptionPoints || !member.receiptCandidates?.length} onClick={() => action(() => { setSelectedLoyaltyMember(member); setLoyaltyRedeemPoints(String(loyaltySettings.redemptionPoints)); setLoyaltyRedeemBookingId(member.receiptCandidates?.[0]?.bookingId || ''); })} className={button}><Award className="h-4 w-4" />{tr("Redeem points")}</button>
@@ -9805,10 +9813,10 @@ function AdminPortal({
                   ))}
                 </div>
                 {ledgerResetScope === 'member' ? (
-                  <label className="block text-xs font-semibold text-slate-600">{tr("Member")}<select value={ledgerResetEmail} onChange={(event) => setLedgerResetEmail(event.target.value)} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm text-slate-900">
+                  <label className="block text-xs font-semibold text-slate-600">{tr("Member")}<select value={ledgerResetMemberId} onChange={(event) => setLedgerResetMemberId(event.target.value)} className="mt-1.5 w-full rounded-lg border border-slate-200 px-3 py-2.5 text-sm text-slate-900">
                       <option value="">{tr("Select a member…")}</option>
                       {(loyaltyDashboard?.members || []).map((member) => (
-                        <option key={member.email} value={member.email}>{member.name || member.email} · {member.email}</option>
+                        <option key={member.memberId || member.email} value={member.memberId || member.email}>{member.name || member.email} · {member.email}</option>
                       ))}
                     </select>
                   </label>
@@ -9819,7 +9827,7 @@ function AdminPortal({
                 <p className="rounded-xl bg-rose-50 p-3 text-xs leading-5 text-rose-950">{ledgerResetScope === 'all'
                   ? tr("This permanently deletes every ledger entry for every member. All point balances and Platinum prepaid hours reset to zero. Members themselves are not removed, and past receipts are unaffected. This cannot be undone.")
                   : tr("This permanently deletes every ledger entry for the selected member. Their point balance and Platinum prepaid hours reset to zero. Their membership stays active and past receipts are unaffected. This cannot be undone.")}</p>
-                <div className="flex justify-end gap-2 pt-1"><button type="button" onClick={() => setIsLedgerResetOpen(false)} className="rounded-lg border border-slate-200 px-4 py-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-50">{tr("Cancel")}</button><button type="button" onClick={clearLoyaltyLedger} disabled={isClearingLedger || (ledgerResetScope === 'member' ? !ledgerResetEmail : ledgerResetConfirm.trim().toUpperCase() !== 'CLEAR LEDGER')} className="rounded-lg bg-rose-800 px-4 py-2.5 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50">{isClearingLedger ? tr("Clearing…") : ledgerResetScope === 'all' ? tr("Clear entire ledger") : tr("Clear member ledger")}</button></div>
+                <div className="flex justify-end gap-2 pt-1"><button type="button" onClick={() => setIsLedgerResetOpen(false)} className="rounded-lg border border-slate-200 px-4 py-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-50">{tr("Cancel")}</button><button type="button" onClick={clearLoyaltyLedger} disabled={isClearingLedger || (ledgerResetScope === 'member' ? !ledgerResetMemberId : ledgerResetConfirm.trim().toUpperCase() !== 'CLEAR LEDGER')} className="rounded-lg bg-rose-800 px-4 py-2.5 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50">{isClearingLedger ? tr("Clearing…") : ledgerResetScope === 'all' ? tr("Clear entire ledger") : tr("Clear member ledger")}</button></div>
               </div>
             </div>
           )}

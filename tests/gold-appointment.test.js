@@ -150,6 +150,16 @@ test('Gold couple pricing applies the discount to one individual service only', 
   assert.throws(() => pricing(booking), /individual service price/);
 });
 
+test('Gold couple pricing discounts each enrolled member service separately', () => {
+  const booking = row();
+  Object.assign(booking, { 5: 'Thai Traditional Massage - Couple (60 min)', 11: 214.7 });
+  const result = priceGoldAppointment(booking, {
+    discountPercent: 10, hotStone, redeemHotStone: false, previouslyRedeemed: false,
+    coupleIndividualPrice: 95, coupleDiscountCount: 2,
+  });
+  assert.equal(result.membershipDiscountAmount, 19);
+});
+
 test('a couple service must have one matching active individual service', () => {
   const couple = { name: 'Thai Massage - Couple (60 min)', duration: 60, taxRate: 0.13 };
   const individual = { name: 'Thai Massage (60 min)', duration: 60, taxRate: 0.13, price: 95, active: true };
@@ -233,6 +243,9 @@ function endpointHarness() {
   const start = source.indexOf("    if (view === 'gold-appointment') {");
   const end = source.indexOf("    if (req.method === 'GET' && view === 'loyalty-card')", start);
   assert.ok(start > 0 && end > start);
+  const memberHelpersStart = source.indexOf('function loyaltyMemberId(');
+  const memberHelpersEnd = source.indexOf('function isAppointmentCompleteByTime(', memberHelpersStart);
+  const memberHelpers = source.slice(memberHelpersStart, memberHelpersEnd);
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Toronto', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
   const booking = row();
   booking[7] = today;
@@ -260,7 +273,7 @@ function endpointHarness() {
     }
   } };
   const values = { LoyaltyGoldCards: cards, LoyaltyMembers: members, LoyaltyLedger: ledger };
-  const run = vm.runInNewContext(`(async (req, res) => { const view = 'gold-appointment'; ${source.slice(start, end)} })`, {
+  const run = vm.runInNewContext(`(async (req, res) => { ${memberHelpers} const view = 'gold-appointment'; ${source.slice(start, end)} })`, {
     getBigQueryClient: () => bigquery, ensureLoyaltyTables: async () => {},
     bqLoyaltyValuesGet: async (range) => ({ data: { values: values[range.split('!')[0]] } }),
     bqFetchBookingRows: async () => ({ data: { values: bookings } }),
@@ -415,6 +428,85 @@ test('Gold membership must have valid start and end dates containing the appoint
   assert.equal(isRewardVisitOnOrAfterEnrollment('regular', '', '2026-11-30'), true);
 });
 
+test('Gold cards resolve to distinct members sharing one email', () => {
+  const source = readFileSync(new URL('../api/booking.js', import.meta.url), 'utf8');
+  const start = source.indexOf('function loyaltyMemberId(');
+  const end = source.indexOf('function isAppointmentCompleteByTime(', start);
+  const helpers = vm.runInNewContext(
+    `${source.slice(start, end)}\n({ loyaltyGoldCardMember, loyaltyLedgerBelongsToMember, loyaltyGoldMembersForCustomer })`,
+    { normalizeLoyaltyEmail: (value) => String(value || '').trim().toLowerCase() },
+  );
+  const first = ['shared@example.com', 'Amit Airi', '', '', '', 'gold', '', '2027-06-20', '', '', '', '2026-12-20', 'shared@example.com'];
+  const second = ['shared@example.com', 'Sangeeta Airi', '', '', '', 'gold', '', '2027-06-20', '', '', '', '2026-12-20', 'member-2'];
+  const cards = [
+    ['CARD-1', 'A'.repeat(43), '', 'now', 'shared@example.com', 'active', 'shared@example.com'],
+    ['CARD-2', 'B'.repeat(43), '', 'now', 'shared@example.com', 'active', 'member-2'],
+  ];
+  assert.equal(helpers.loyaltyGoldCardMember(cards, [first, second], cards[0]), first);
+  assert.equal(helpers.loyaltyGoldCardMember(cards, [first, second], cards[1]), second);
+  assert.deepEqual(helpers.loyaltyGoldMembersForCustomer([first, second], 'shared@example.com', 'Amit Airi & Sangeeta Airi'), [first, second]);
+  assert.equal(helpers.loyaltyLedgerBelongsToMember(['legacy', 'shared@example.com'], first), true);
+  assert.equal(helpers.loyaltyLedgerBelongsToMember(['new', 'shared@example.com', '', '', '', '', '', '', '', '', 'member-2'], first), false);
+});
+
+test('Gold eligibility exposes both active members for an identified couple', async () => {
+  const source = readFileSync(new URL('../api/booking.js', import.meta.url), 'utf8');
+  const memberHelpersStart = source.indexOf('function loyaltyMemberId(');
+  const memberHelpersEnd = source.indexOf('function isAppointmentCompleteByTime(', memberHelpersStart);
+  const benefitStart = source.indexOf('async function getMemberBenefit(');
+  const benefitEnd = source.indexOf('\nfunction isRewardEligibleSession(', benefitStart);
+  const members = [
+    ['shared@example.com', 'Amit Airi', '', '', '', 'gold', '', '2099-12-31', '', '', '', '2020-01-01', 'shared@example.com'],
+    ['shared@example.com', 'Sangeeta Airi', '', '', '', 'gold', '', '2099-12-31', '', '', '', '2020-01-01', 'member-2'],
+  ];
+  const getBenefit = vm.runInNewContext(
+    `${source.slice(memberHelpersStart, memberHelpersEnd)}\n${source.slice(benefitStart, benefitEnd)}\ngetMemberBenefit`,
+    {
+      normalizeLoyaltyEmail: (value) => String(value || '').trim().toLowerCase(),
+      bqLoyaltyValuesGet: async (range) => ({ data: { values: [['header'], ...(range.startsWith('LoyaltyMembers') ? members : [])] } }),
+      isMembershipActive: () => true,
+      loyaltyPlatinumHoursBalance: () => 0,
+      loyaltyHoursBalance: () => 0,
+      loyaltyHotStoneRedemptions: () => 0,
+    },
+  );
+  const settings = { membershipPlans: { gold: { discountPercent: 10, freeHotStonePerMonth: 1 } } };
+  const benefit = await getBenefit({}, 'shared@example.com', settings, '2026-12-20', 'Amit Airi & Sangeeta Airi');
+  assert.equal(benefit.memberId, 'shared@example.com');
+  assert.equal(benefit.discountCount, 2);
+});
+
+test('Gold enrollment creates and then reuses a separate same-email member record', async () => {
+  const source = readFileSync(new URL('../api/booking.js', import.meta.url), 'utf8');
+  const start = source.indexOf('function normalizeLoyaltyEmail(');
+  const end = source.indexOf('\nfunction isValidMembershipDate(', start);
+  const first = ['shared@example.com', 'Amit Airi', '', '', '', 'gold', '', '', '', '', '', '', 'shared@example.com'];
+  const rows = [['Email'], first];
+  const context = {
+    crypto: { randomUUID: () => 'member-2' },
+    normalizeLoyaltyEmail: (value) => String(value || '').trim().toLowerCase(),
+    bqLoyaltyValuesGet: async () => ({ data: { values: rows } }),
+    bqLoyaltyValuesAppend: async (_range, values) => rows.push(...values),
+    bqLoyaltyValuesUpdate: async (range, values) => {
+      const rowNumber = Number(range.match(/(\d+):M\1$/)?.[1]);
+      rows[rowNumber - 1].splice(1, values[0].length, ...values[0]);
+    },
+  };
+  const enroll = vm.runInNewContext(
+    `(async (payload) => { ${source.slice(start, end)}; return enrollLoyaltyMember({}, payload); })`,
+    context,
+  );
+  const payload = { email: 'shared@example.com', customerName: 'Sangeeta Airi', goldEnrollmentRequested: true };
+  const created = await enroll(payload);
+  assert.equal(created.created, true);
+  assert.equal(rows.length, 3);
+  assert.equal(rows[2][12], 'member-2');
+  const reused = await enroll(payload);
+  assert.equal(reused.created, false);
+  assert.equal(rows.length, 3);
+  assert.equal(rows[2][12], 'member-2');
+});
+
 test('a visit with an earlier Hot Stone redemption can still earn points once completed and paid', async () => {
   const source = readFileSync(new URL('../api/booking.js', import.meta.url), 'utf8');
   const start = source.indexOf("    if (req.method === 'POST' && view === 'loyalty-award') {");
@@ -429,7 +521,10 @@ test('a visit with an earlier Hot Stone redemption can still earn points once co
   const dateHelpers = vm.runInNewContext(
     `${source.slice(dateHelpersStart, dateHelpersEnd)}\n({ isValidMembershipDate, isRewardVisitOnOrAfterEnrollment })`, { Date },
   );
-  const run = vm.runInNewContext(`(async (req, res) => { const view = 'loyalty-award'; ${source.slice(start, end)} })`, {
+  const memberHelpersStart = source.indexOf('function loyaltyMemberId(');
+  const memberHelpersEnd = source.indexOf('function isAppointmentCompleteByTime(', memberHelpersStart);
+  const memberHelpers = source.slice(memberHelpersStart, memberHelpersEnd);
+  const run = vm.runInNewContext(`(async (req, res) => { ${memberHelpers} const view = 'loyalty-award'; ${source.slice(start, end)} })`, {
     getLoyaltySettings: async () => ({ enabled: true, pointsPerSession: 100, membershipPlans: { gold: { freeHotStonePerMonth: 1 } } }),
     getBigQueryClient: () => ({ query: async (query) => { queries.push(query); } }),
     bqLoyaltyValuesGet: async (range) => ({ data: { values: [['header'], ...(range.startsWith('LoyaltyMembers') ? [member] : ledger)] } }),
@@ -455,6 +550,52 @@ test('a visit with an earlier Hot Stone redemption can still earn points once co
   assert.equal(res.data.points, 100);
   assert.match(queries[0].query, /type IN \('EARN', 'USE'\)/);
   assert.match(queries[0].query, /'EARN'/);
+});
+
+test('both Gold members in a shared-email couple visit can earn their own full points', async () => {
+  const source = readFileSync(new URL('../api/booking.js', import.meta.url), 'utf8');
+  const start = source.indexOf("    if (req.method === 'POST' && view === 'loyalty-award') {");
+  const end = source.indexOf("    if (req.method === 'POST' && view === 'loyalty-redeem')", start);
+  const memberA = ['shared@example.com', 'Amit Airi', '', '', '', 'gold', '', '2099-12-31', '', '', '', '2020-01-01', 'member-a'];
+  const memberB = ['shared@example.com', 'Sangeeta Airi', '', '', '', 'gold', '', '2099-12-31', '', '', '', '2020-01-01', 'member-b'];
+  const booking = row();
+  Object.assign(booking, { 1: 'Amit Airi & Sangeeta Airi', 3: 'shared@example.com', 5: 'Massage - Couple (60 min)', 7: '2026-12-20' });
+  const writes = [];
+  const dateHelpersStart = source.indexOf('function isValidMembershipDate(');
+  const dateHelpersEnd = source.indexOf('function loyaltyHoursBalance(', dateHelpersStart);
+  const dateHelpers = vm.runInNewContext(
+    `${source.slice(dateHelpersStart, dateHelpersEnd)}\n({ isValidMembershipDate, isRewardVisitOnOrAfterEnrollment })`, { Date },
+  );
+  const memberHelpersStart = source.indexOf('function loyaltyMemberId(');
+  const memberHelpersEnd = source.indexOf('function isAppointmentCompleteByTime(', memberHelpersStart);
+  const memberHelpers = source.slice(memberHelpersStart, memberHelpersEnd);
+  const run = vm.runInNewContext(`(async (req, res) => { ${memberHelpers} const view = 'loyalty-award'; ${source.slice(start, end)} })`, {
+    getLoyaltySettings: async () => ({ enabled: true, pointsPerSession: 100, membershipPlans: { gold: { freeHotStonePerMonth: 1 } } }),
+    getBigQueryClient: () => ({ query: async (request) => { writes.push(request); } }),
+    bqLoyaltyValuesGet: async (range) => ({
+      data: { values: [['header'], ...(range.startsWith('LoyaltyMembers') ? [memberA, memberB] : [])] },
+    }),
+    bqFetchBookingRows: async () => ({ data: { values: [['Booking ID'], booking] } }),
+    normalizeLoyaltyEmail: (value) => String(value || '').trim().toLowerCase(),
+    readPackageUsage: () => false, isAppointmentCompleteByTime: () => true,
+    isRewardEligibleSession: () => true, pointsForSessionDuration: () => 100,
+    loyaltyLedgerBelongsToMember: (transaction, member) =>
+      (transaction[10] || transaction[1]) === (member[12] || member[0]),
+    ...dateHelpers,
+    loyaltyTableRef: (name) => `\`${name}\``, bookingsTableRef: () => '`bookings`',
+    getBusinessProfile: async () => ({ businessName: 'Clinic' }),
+    createGmailApi: () => ({}), sendFormattedLoyaltyEmail: async () => {},
+    sheets: {}, crypto: { randomUUID }, Date, console,
+  });
+  const responses = [];
+  for (const memberId of ['member-a', 'member-b']) {
+    const res = { status(code) { this.code = code; return this; }, json(data) { this.data = data; return this; } };
+    await run({ method: 'POST', body: { bookingId: 'MTT-1', memberId } }, res);
+    responses.push(res);
+  }
+  assert.deepEqual(responses.map((response) => response.code), [200, 200]);
+  assert.deepEqual(responses.map((response) => response.data.points), [100, 100]);
+  assert.deepEqual(writes.map((request) => request.params.memberId), ['member-a', 'member-b']);
 });
 
 test('ordinary loyalty ledger writes share the scan lock and allocate rows inside the transaction', async () => {

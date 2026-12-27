@@ -214,10 +214,10 @@ const DEFAULT_LOYALTY_SETTINGS = {
 };
 const LOYALTY_SHEETS = {
   LoyaltySettings: ['Settings JSON', 'Updated At'],
-  LoyaltyMembers: ['Email', 'Name', 'Phone', 'Enrolled At', 'Updated At', 'Membership Type', 'Organization', 'Paid Through', 'Company ID', 'Company Contact Email', 'Is Primary Contact', 'Paid From'],
-  LoyaltyLedger: ['Transaction ID', 'Email', 'Booking ID', 'Type', 'Points', 'Reward Value', 'Description', 'Created At', 'Hours', 'Receipt No.'],
+  LoyaltyMembers: ['Email', 'Name', 'Phone', 'Enrolled At', 'Updated At', 'Membership Type', 'Organization', 'Paid Through', 'Company ID', 'Company Contact Email', 'Is Primary Contact', 'Paid From', 'Member ID'],
+  LoyaltyLedger: ['Transaction ID', 'Email', 'Booking ID', 'Type', 'Points', 'Reward Value', 'Description', 'Created At', 'Hours', 'Receipt No.', 'Member ID'],
   LoyaltyCompanies: ['Organization', 'Company ID', 'Contact Email', 'Access Token', 'Created At', 'Updated At', 'Join Token'],
-  LoyaltyGoldCards: ['Card ID', 'Token', 'Created At', 'Claimed At', 'Member Email', 'Status'],
+  LoyaltyGoldCards: ['Card ID', 'Token', 'Created At', 'Claimed At', 'Member Email', 'Status', 'Member ID'],
 };
 const MARKETING_CONTACT_HEADERS = [
   'Email',
@@ -1284,14 +1284,14 @@ const LOYALTY_TABLE_COLUMNS = {
   LoyaltySettings: ['settings_json', 'updated_at'],
   LoyaltyMembers: [
     'email', 'name', 'phone', 'enrolled_at', 'updated_at', 'membership_type',
-    'organization', 'paid_through', 'company_id', 'company_contact_email', 'is_primary_contact', 'paid_from',
+    'organization', 'paid_through', 'company_id', 'company_contact_email', 'is_primary_contact', 'paid_from', 'member_id',
   ],
   LoyaltyLedger: [
     'transaction_id', 'email', 'booking_id', 'type', 'points', 'reward_value',
-    'description', 'created_at', 'hours', 'receipt_no',
+    'description', 'created_at', 'hours', 'receipt_no', 'member_id',
   ],
   LoyaltyCompanies: ['organization', 'company_id', 'contact_email', 'access_token', 'created_at', 'updated_at', 'join_token'],
-  LoyaltyGoldCards: ['card_id', 'token', 'created_at', 'claimed_at', 'member_email', 'status'],
+  LoyaltyGoldCards: ['card_id', 'token', 'created_at', 'claimed_at', 'member_email', 'status', 'member_id'],
 };
 const LOYALTY_ROW_INDEX_COLUMN = 'row_index';
 const LOYALTY_FIRST_DATA_ROW = 2;
@@ -1565,38 +1565,38 @@ async function bqLoyaltyValuesAppend(range, values) {
   await bqLoyaltyInsertRows(bigquery, title, entries);
 }
 
-async function claimLoyaltyGoldCard(token, email, claimedAt) {
+async function claimLoyaltyGoldCard(token, email, claimedAt, memberId) {
   const bigquery = getBigQueryClient();
   const [job] = await bigquery.createQueryJob({
     query: `UPDATE ${loyaltyTableRef('LoyaltyGoldCards')}
-      SET claimed_at = IF(claimed_at = '', @claimed_at, claimed_at), member_email = @email, status = 'active'
+      SET claimed_at = IF(claimed_at = '', @claimed_at, claimed_at), member_email = @email, status = 'active', member_id = @memberId
       WHERE token = @token AND (claimed_at = '' OR member_email = @email)`,
-    params: { token, email, claimed_at: claimedAt },
+    params: { token, email, claimed_at: claimedAt, memberId },
   });
   await job.getQueryResults();
   const [metadata] = await job.getMetadata();
   return Number(metadata.statistics?.query?.numDmlAffectedRows) === 1;
 }
 
-async function claimUnassignedGoldCard(token, email, claimedAt) {
+async function claimUnassignedGoldCard(token, email, claimedAt, memberId) {
   const bigquery = getBigQueryClient();
   const [job] = await bigquery.createQueryJob({
     query: `UPDATE ${loyaltyTableRef('LoyaltyGoldCards')}
-      SET claimed_at = @claimed_at, member_email = @email, status = 'active'
+      SET claimed_at = @claimed_at, member_email = @email, status = 'active', member_id = @memberId
       WHERE token = @token AND claimed_at = '' AND member_email = ''
         AND (status = 'unassigned' OR status = '')`,
-    params: { token, email, claimed_at: claimedAt },
+    params: { token, email, claimed_at: claimedAt, memberId },
   });
   await job.getQueryResults();
   const [metadata] = await job.getMetadata();
   return Number(metadata.statistics?.query?.numDmlAffectedRows) === 1;
 }
 
-async function assignAvailableGoldCard(rows, email, claimedAt) {
+async function assignAvailableGoldCard(rows, email, claimedAt, memberId) {
   for (const row of rows) {
     if (!row[0] || !/^[A-Za-z0-9_-]{43}$/.test(row[1] || '') || row[3] || row[4] ||
         !['', 'unassigned'].includes(row[5] || '')) continue;
-    if (await claimUnassignedGoldCard(row[1], email, claimedAt)) {
+    if (await claimUnassignedGoldCard(row[1], email, claimedAt, memberId)) {
       return { cardId: row[0], token: row[1] };
     }
   }
@@ -3448,6 +3448,64 @@ function normalizeLoyaltyEmail(email) {
   return String(email || '').trim().toLowerCase();
 }
 
+function loyaltyMemberId(member) {
+  return String(member?.memberId || member?.[12] ||
+    normalizeLoyaltyEmail(member?.email || member?.[0]));
+}
+
+function loyaltyLedgerBelongsToMember(transaction, member) {
+  const memberId = String(transaction?.memberId || transaction?.[10] || '');
+  const email = normalizeLoyaltyEmail(member?.email || member?.[0]);
+  return memberId
+    ? memberId === loyaltyMemberId(member)
+    : loyaltyMemberId(member) === email &&
+      normalizeLoyaltyEmail(transaction?.email || transaction?.[1]) === email;
+}
+
+function loyaltyMemberNameMatchesCustomer(memberName, customerName) {
+  const normalize = (value) => String(value || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const normalizedMember = normalize(memberName);
+  if (!normalizedMember) return false;
+  const participants = String(customerName || '')
+    .split(/\s*(?:&|\+|\band\b)\s*/i)
+    .map(normalize);
+  return participants.includes(normalizedMember);
+}
+
+function loyaltyGoldMembersForCustomer(members, email, customerName) {
+  const goldMembers = members.filter((member) =>
+    normalizeLoyaltyEmail(member.email || member[0]) === normalizeLoyaltyEmail(email) &&
+    String(member.membershipType || member[5] || '').trim().toLowerCase() === 'gold',
+  );
+  if (goldMembers.length <= 1) return goldMembers;
+  return goldMembers.filter((member) =>
+    loyaltyMemberNameMatchesCustomer(member.name || member[1], customerName),
+  );
+}
+
+function loyaltyGoldCardMember(cards, members, card) {
+  const memberId = String(card?.[6] || '');
+  if (memberId) return members.find((member) => loyaltyMemberId(member) === memberId) || null;
+  const email = normalizeLoyaltyEmail(card?.[4]);
+  const legacyMember = members.find((member) =>
+    normalizeLoyaltyEmail(member[0]) === email &&
+    String(member[5] || '').trim().toLowerCase() === 'gold' &&
+    loyaltyMemberId(member) === email,
+  );
+  if (legacyMember) return legacyMember;
+  const goldMembers = loyaltyGoldMembersForCustomer(members, email, '');
+  if (goldMembers.length === 1) return goldMembers[0];
+  const relatedCards = cards.filter((candidate) =>
+    normalizeLoyaltyEmail(candidate[4]) === email &&
+    (candidate[5] || (candidate[3] ? 'active' : 'unassigned')) === 'active',
+  );
+  if (relatedCards.length <= 1) return members.find((member) =>
+    normalizeLoyaltyEmail(member[0]) === email &&
+    String(member[5] || '').trim().toLowerCase() === 'gold',
+  ) || null;
+  return null;
+}
+
 function isAppointmentCompleteByTime(date, time, durationMinutes = 60) {
   try {
     const localParts = Object.fromEntries(new Intl.DateTimeFormat('en-CA', {
@@ -3472,6 +3530,8 @@ async function enrollLoyaltyMember(sheets, payload) {
   if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     throw new Error('A valid email is required to enroll in the loyalty program.');
   }
+  const memberName = String(payload.customerName || '').trim().slice(0, 120);
+  const phone = String(payload.phone || '').trim().slice(0, 50);
   const platinumEnrollment = payload.platinumEnrollment === true;
   const goldEnrollmentRequested = payload.goldEnrollmentRequested === true;
   const organization = String(payload.companyName || '').trim().slice(0, 120);
@@ -3480,7 +3540,7 @@ async function enrollLoyaltyMember(sheets, payload) {
   if (platinumEnrollment && !organization) {
     throw new Error('Enter the company name to request Platinum enrollment.');
   }
-  const result = await bqLoyaltyValuesGet('LoyaltyMembers!A:L');
+  const result = await bqLoyaltyValuesGet('LoyaltyMembers!A:M');
   const rows = result.data.values || [];
   if (platinumEnrollment && !companyContactEmail) {
     companyContactEmail = normalizeLoyaltyEmail(rows.slice(1).find((row) =>
@@ -3489,10 +3549,31 @@ async function enrollLoyaltyMember(sheets, payload) {
       row[9],
     )?.[9]);
   }
-  const existingIndex = rows.findIndex((row, index) => index > 0 && normalizeLoyaltyEmail(row[0]) === email);
+  const sameEmailRows = rows.slice(1).map((row, index) => ({ row, index: index + 1 }))
+    .filter(({ row }) => normalizeLoyaltyEmail(row[0]) === email);
+  let existingIndex = -1;
+  if (goldEnrollmentRequested) {
+    const sameEmailGoldRows = sameEmailRows.filter(({ row }) => String(row[5] || '').toLowerCase() === 'gold');
+    if (sameEmailGoldRows.length && !memberName) {
+      throw new Error('Enter the Gold member name so the correct same-email account can be selected.');
+    }
+    const namedGold = sameEmailRows.find(({ row }) =>
+      String(row[5] || '').toLowerCase() === 'gold' &&
+      loyaltyMemberNameMatchesCustomer(row[1], memberName),
+    );
+    if (namedGold) existingIndex = namedGold.index;
+    if (existingIndex < 1) {
+      const regular = sameEmailRows.filter(({ row }) => String(row[5] || '').toLowerCase() === 'regular');
+      if (regular.length === 1 && (!String(regular[0].row[1] || '').trim() ||
+          loyaltyMemberNameMatchesCustomer(regular[0].row[1], memberName) ||
+          loyaltyMemberNameMatchesCustomer(memberName, regular[0].row[1]))) {
+        existingIndex = regular[0].index;
+      }
+    }
+  } else {
+    existingIndex = sameEmailRows[0]?.index ?? -1;
+  }
   const now = new Date().toISOString();
-  const memberName = String(payload.customerName || '').trim().slice(0, 120);
-  const phone = String(payload.phone || '').trim().slice(0, 50);
   if (existingIndex >= 0) {
     const rowNumber = existingIndex + 1;
     const row = rows[existingIndex];
@@ -3509,7 +3590,10 @@ async function enrollLoyaltyMember(sheets, payload) {
       throw new Error(`This email is already enrolled in the ${existingType} plan. Contact the clinic to change memberships.`);
     }
     const membershipType = platinumEnrollment ? 'platinum' : goldEnrollmentRequested ? 'gold' : existingType;
-    await bqLoyaltyValuesUpdate(`LoyaltyMembers!B${rowNumber}:L${rowNumber}`, [[
+    const memberId = goldEnrollmentRequested
+      ? String(row[12] || email)
+      : String(row[12] || '');
+    await bqLoyaltyValuesUpdate(`LoyaltyMembers!B${rowNumber}:M${rowNumber}`, [[
         memberName || row[1] || '',
         phone || row[2] || '',
         row[3] || now,
@@ -3521,6 +3605,7 @@ async function enrollLoyaltyMember(sheets, payload) {
         platinumEnrollment ? companyContactEmail || row[9] || '' : row[9] || '',
         row[10] || '',
         row[11] || '',
+        memberId,
       ]]);
     const resultOrganization = platinumEnrollment ? organization : row[6] || '';
     const ledgerRows = platinumEnrollment
@@ -3534,7 +3619,8 @@ async function enrollLoyaltyMember(sheets, payload) {
     };
   }
   const membershipType = platinumEnrollment ? 'platinum' : goldEnrollmentRequested ? 'gold' : 'regular';
-  await bqLoyaltyValuesAppend('LoyaltyMembers!A:L', [[email, memberName, phone, now, now, membershipType, platinumEnrollment ? organization : '', '', platinumEnrollment ? companyId : '', platinumEnrollment ? companyContactEmail : '', '', '']]);
+  const memberId = membershipType === 'gold' && sameEmailRows.length > 0 ? crypto.randomUUID() : membershipType === 'gold' ? email : '';
+  await bqLoyaltyValuesAppend('LoyaltyMembers!A:M', [[email, memberName, phone, now, now, membershipType, platinumEnrollment ? organization : '', '', platinumEnrollment ? companyId : '', platinumEnrollment ? companyContactEmail : '', '', '', memberId]]);
   return {
     created: true,
     membershipType,
@@ -3624,33 +3710,43 @@ function loyaltyHotStoneRedemptions(transactions, email, month = currentLoyaltyM
   ).length;
 }
 
-async function getMemberBenefit(sheets, email, settings, appointmentDate = new Date().toISOString().slice(0, 10)) {
+async function getMemberBenefit(sheets, email, settings, appointmentDate = new Date().toISOString().slice(0, 10), customerName = '') {
   const normalizedEmail = normalizeLoyaltyEmail(email);
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) return null;
   const [membersResult, ledgerResult] = await Promise.all([
-    bqLoyaltyValuesGet('LoyaltyMembers!A:L'),
-    bqLoyaltyValuesGet('LoyaltyLedger!A:J'),
+    bqLoyaltyValuesGet('LoyaltyMembers!A:M'),
+    bqLoyaltyValuesGet('LoyaltyLedger!A:K'),
   ]);
-  const member = (membersResult.data.values || []).slice(1)
-    .find((row) => normalizeLoyaltyEmail(row[0]) === normalizedEmail);
+  const memberRows = (membersResult.data.values || []).slice(1);
+  const goldMembers = loyaltyGoldMembersForCustomer(memberRows, normalizedEmail, customerName);
+  const activeGoldMembers = goldMembers.filter((goldMember) => isMembershipActive(goldMember, appointmentDate));
+  const member = activeGoldMembers[0] || goldMembers[0] || memberRows.find((row) =>
+    normalizeLoyaltyEmail(row[0]) === normalizedEmail &&
+    String(row[5] || '').toLowerCase() !== 'gold',
+  );
   if (!member) return null;
   const type = String(member[5] || 'regular').toLowerCase();
   const transactions = (ledgerResult.data.values || []).slice(1);
   const hoursBalance = type === 'platinum'
-    ? loyaltyPlatinumHoursBalance((membersResult.data.values || []).slice(1), transactions, member[6], normalizedEmail)
-    : loyaltyHoursBalance(transactions, normalizedEmail);
-  const active = type === 'platinum' ? hoursBalance > 0 : isMembershipActive(member, appointmentDate);
+    ? loyaltyPlatinumHoursBalance(memberRows, transactions, member[6], normalizedEmail)
+    : loyaltyHoursBalance(transactions.filter((transaction) => loyaltyLedgerBelongsToMember(transaction, member)), normalizedEmail);
+  const active = type === 'platinum' ? hoursBalance > 0
+    : type === 'gold' ? activeGoldMembers.length > 0
+      : isMembershipActive(member, appointmentDate);
   if (!active) return null;
   const plan = settings.membershipPlans[type];
   if (!plan) return null;
+  const memberTransactions = transactions.filter((transaction) => loyaltyLedgerBelongsToMember(transaction, member));
   return {
     type,
     discountPercent: plan.discountPercent,
+    discountCount: type === 'gold' ? activeGoldMembers.length : 1,
+    memberId: loyaltyMemberId(member),
     paidFrom: member[11] || '',
     paidThrough: member[7],
     freeHotStonePerMonth: type === 'gold' ? plan.freeHotStonePerMonth : 0,
     freeHotStoneAvailable: type === 'gold' &&
-      loyaltyHotStoneRedemptions(transactions, normalizedEmail, appointmentDate.slice(0, 7)) < plan.freeHotStonePerMonth,
+      loyaltyHotStoneRedemptions(memberTransactions, normalizedEmail, appointmentDate.slice(0, 7)) < plan.freeHotStonePerMonth,
     hotStoneDiscount: type === 'platinum' ? plan.hotStoneDiscount : 0,
     hotStoneSurcharge: type === 'platinum' ? (Number(plan.hotStoneSurcharge) || 0) : 0,
     hoursBalance,
@@ -7455,11 +7551,16 @@ export default async function handler(req, res) {
       const appointmentDate = String(req.query.date || new Date().toISOString().slice(0, 10));
       if (!isValidMembershipDate(appointmentDate)) return res.status(400).json({ message: 'Choose a valid appointment date.' });
       const settings = await getPublicLoyaltySettings();
-      const benefit = settings.enabled ? await getMemberBenefit(sheets, email, settings, appointmentDate) : null;
+      const customerName = String(req.query.name || '').trim();
+      const benefit = settings.enabled
+        ? await getMemberBenefit(sheets, email, settings, appointmentDate, customerName)
+        : null;
       return res.status(200).json({
         eligible: Boolean(benefit),
         membershipType: benefit?.type || '',
         discountPercent: benefit?.discountPercent || 0,
+        discountCount: benefit?.discountCount || 0,
+        memberId: benefit?.memberId || '',
         paidFrom: benefit?.paidFrom || '',
         paidThrough: benefit?.paidThrough || '',
         freeHotStonePerMonth: benefit?.freeHotStonePerMonth || 0,
@@ -7476,27 +7577,28 @@ export default async function handler(req, res) {
       const settings = await getLoyaltySettings();
       const bigquery = getBigQueryClient();
       const [membersResult, ledgerResult, bookingsResult, goldCardsResult, companiesResult] = await Promise.all([
-        bqLoyaltyValuesGet('LoyaltyMembers!A:L'),
-        bqLoyaltyValuesGet('LoyaltyLedger!A:J'),
+        bqLoyaltyValuesGet('LoyaltyMembers!A:M'),
+        bqLoyaltyValuesGet('LoyaltyLedger!A:K'),
         bqFetchBookingRows(bigquery),
-        bqLoyaltyValuesGet('LoyaltyGoldCards!A:F'),
+        bqLoyaltyValuesGet('LoyaltyGoldCards!A:G'),
         bqLoyaltyValuesGet('LoyaltyCompanies!A:C'),
       ]);
       const memberRows = (membersResult.data.values || []).slice(1).filter((row) => row[0]);
       const ledgerRows = (ledgerResult.data.values || []).slice(1).filter((row) => row[0]);
       const goldCardRows = (goldCardsResult.data.values || []).slice(1);
-      const activeGoldCardsByEmail = new Map();
-      const latestGoldCardsByEmail = new Map();
+      const goldCardsByMemberId = new Map();
       goldCardRows.forEach((row) => {
-        const email = normalizeLoyaltyEmail(row[4]);
-        if (!email || !row[0] || !row[1]) return;
+        const memberId = String(row[6] || normalizeLoyaltyEmail(row[4]));
+        if (!memberId || !row[0] || !row[1]) return;
         const status = String(row[5] || (row[3] ? 'active' : 'unassigned')).trim().toLowerCase();
-        latestGoldCardsByEmail.set(email, { row, status });
-        if (status === 'active') activeGoldCardsByEmail.set(email, { row, status });
+        const existing = goldCardsByMemberId.get(memberId) || [];
+        existing.push({ row, status });
+        goldCardsByMemberId.set(memberId, existing);
       });
       const transactions = ledgerRows.map((row) => ({
         id: row[0] || '',
         email: normalizeLoyaltyEmail(row[1]),
+        memberId: row[10] || '',
         bookingId: row[2] || '',
         type: row[3] || '',
         points: Number(row[4]) || 0,
@@ -7506,12 +7608,6 @@ export default async function handler(req, res) {
         hours: Number(row[8]) || 0,
         receiptNumber: row[9] || '',
       }));
-      const transactionByEmail = new Map();
-      transactions.forEach((transaction) => {
-        const existing = transactionByEmail.get(transaction.email) || [];
-        existing.push(transaction);
-        transactionByEmail.set(transaction.email, existing);
-      });
       const getTier = (lifetimePoints) => settings.tiers
         .filter((tier) => lifetimePoints >= tier.threshold)
         .at(-1)?.name || settings.tiers[0].name;
@@ -7522,15 +7618,17 @@ export default async function handler(req, res) {
         .map((transaction) => `${transaction.email}:${transaction.bookingId}`));
       const members = memberRows.map((row) => {
         const email = normalizeLoyaltyEmail(row[0]);
-        const memberTransactions = transactionByEmail.get(email) || [];
+        const memberId = loyaltyMemberId(row);
+        const memberTransactions = transactions.filter((transaction) => loyaltyLedgerBelongsToMember(transaction, row));
         const lifetimePoints = memberTransactions
           .filter((transaction) => transaction.type === 'EARN')
           .reduce((sum, transaction) => sum + Math.max(0, transaction.points), 0);
         const pointsBalance = memberTransactions.reduce((sum, transaction) => sum + transaction.points, 0);
         const membershipType = String(row[5] || 'regular').trim().toLowerCase();
-        const goldCard = membershipType === 'gold'
-          ? activeGoldCardsByEmail.get(email) || latestGoldCardsByEmail.get(email)
-          : null;
+        const goldCards = membershipType === 'gold'
+          ? goldCardsByMemberId.get(memberId) || []
+          : [];
+        const goldCard = goldCards.find((candidate) => candidate.status === 'active') || goldCards.at(-1);
         const goldCardId = goldCard?.row[0] || '';
         const goldCardStatus = goldCard?.status || '';
         const goldCardUrl = goldCardStatus === 'active' &&
@@ -7551,6 +7649,7 @@ export default async function handler(req, res) {
         ).length;
         return {
           email,
+          memberId,
           name: row[1] || '',
           phone: row[2] || '',
           enrolledAt: row[3] || '',
@@ -7558,6 +7657,13 @@ export default async function handler(req, res) {
           goldCardId,
           goldCardStatus,
           goldCardUrl,
+          goldCards: goldCards.map(({ row: cardRow, status: cardStatus }) => ({
+            cardId: cardRow[0],
+            status: cardStatus,
+            url: cardStatus === 'active' && /^[A-Za-z0-9_-]{43}$/.test(String(cardRow[1] || ''))
+              ? getGoldCardUrl(req, cardRow[1])
+              : '',
+          })),
           organization: row[6] || '',
           paidThrough: row[7] || '',
           paidFrom: row[11] || '',
@@ -7577,6 +7683,9 @@ export default async function handler(req, res) {
           tier: getTier(lifetimePoints),
           receiptCandidates: bookingDataRows.filter((booking) =>
             normalizeLoyaltyEmail(booking[3]) === email &&
+            (membershipType !== 'gold' ||
+             loyaltyGoldMembersForCustomer(memberRows, email, booking[1])
+               .some((candidate) => loyaltyMemberId(candidate) === memberId)) &&
             String(booking[0] || '') &&
             !booking[18] &&
             (Number(booking[11]) || 0) > 0 &&
@@ -7591,10 +7700,18 @@ export default async function handler(req, res) {
           transactions: memberTransactions.sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 10),
         };
       });
-      const membersByEmail = new Map(members.map((member) => [member.email, member]));
-      const earnedBookingIds = new Set(transactions.filter((item) => item.type === 'EARN' && item.bookingId).map((item) => `${item.email}:${item.bookingId}`));
-      const usedBookingIds = new Set(transactions.filter((item) => item.type === 'USE' && item.bookingId).map((item) => `${item.email}:${item.bookingId}`));
-      const hotStoneBookingIds = new Set(transactions.filter((item) => item.type === 'HOTSTONE' && item.bookingId).map((item) => `${item.email}:${item.bookingId}`));
+      const membersByEmail = new Map();
+      members.forEach((member) => {
+        const existing = membersByEmail.get(member.email) || [];
+        existing.push(member);
+        membersByEmail.set(member.email, existing);
+      });
+      const earnedBookingIds = new Set(transactions.filter((item) => item.type === 'EARN' && item.bookingId)
+        .map((item) => `${item.memberId || item.email}:${item.bookingId}`));
+      const usedBookingIds = new Set(transactions.filter((item) => item.type === 'USE' && item.bookingId)
+        .map((item) => `${item.memberId || item.email}:${item.bookingId}`));
+      const hotStoneBookingIds = new Set(transactions.filter((item) => item.type === 'HOTSTONE' && item.bookingId)
+        .map((item) => `${item.memberId || item.email}:${item.bookingId}`));
       const customerDirectory = new Map();
       bookingDataRows.forEach((row) => {
         const email = normalizeLoyaltyEmail(row[3]);
@@ -7606,52 +7723,50 @@ export default async function handler(req, res) {
           phone: String(row[2] || previous.phone || '').trim(),
         });
       });
-      const eligibleBookings = bookingDataRows.filter((row) => {
-        if (String(row[0] || '').startsWith('WIX-')) return false;
-        if (readPackageUsage(row[14])) return false;
+      const eligibleBookings = bookingDataRows.flatMap((row) => {
+        if (String(row[0] || '').startsWith('WIX-')) return [];
+        if (readPackageUsage(row[14])) return [];
         const email = normalizeLoyaltyEmail(row[3]);
+        const emailMembers = membersByEmail.get(email) || [];
+        const goldMembers = loyaltyGoldMembersForCustomer(emailMembers, email, row[1]);
+        const applicableMembers = goldMembers.length
+          ? goldMembers
+          : emailMembers.filter((member) => member.membershipType !== 'gold').slice(0, 1);
+        if (!applicableMembers.length) return [];
         const total = Number(row[11]) || 0;
         const paidAmount = Number(row[10]) || 0;
-        const member = membersByEmail.get(email);
-        const bookingKey = `${email}:${String(row[0] || '')}`;
         const durationMinutes = Number(row[12]) || 60;
-        const hasPlatinumHours = member?.membershipType === 'platinum' &&
-          member.prepaidHoursBalance > 0;
         const fullyPaid = total > 0 && paidAmount + 0.005 >= total;
-        const goldStoneNeedsScan = member?.membershipType === 'gold' &&
-          /hot stone add-?on/i.test(String(row[5] || '')) && !hotStoneBookingIds.has(bookingKey) &&
-          !String(row[25] || '').includes('Gold card scanned by ');
-        return email && member &&
-          isRewardVisitOnOrAfterEnrollment(member.membershipType, member.paidFrom, row[7]) &&
-          isAppointmentCompleteByTime(row[7], row[8], durationMinutes) &&
-          !earnedBookingIds.has(bookingKey) && !usedBookingIds.has(bookingKey) && !goldStoneNeedsScan &&
-          (hasPlatinumHours || (fullyPaid && paidAmount > 0));
-      }).map((row) => {
-        const email = normalizeLoyaltyEmail(row[3]);
-        const member = membersByEmail.get(email);
-        const bookingId = String(row[0] || '');
-        const durationMinutes = Number(row[12]) || 60;
-        const hoursToUse = member.membershipType === 'platinum' &&
-          member.prepaidHoursBalance > 0
-          ? Math.min(member.prepaidHoursBalance, durationMinutes / 60)
-          : 0;
-        const freeHotStone = hotStoneBookingIds.has(`${email}:${bookingId}`);
-        const paidAmount = Number(row[10]) || 0;
-        const points = paidAmount > 0 && (Number(row[11]) || 0) > 0 && paidAmount + 0.005 >= Number(row[11]) &&
-          isRewardEligibleSession(row[5])
-          ? pointsForSessionDuration(settings.pointsPerSession, durationMinutes)
-          : 0;
-        return {
-          id: bookingId,
-          email,
-          customerName: row[1] || '',
-          date: row[7] || '',
-          serviceName: row[5] || '',
-          paidAmount,
-          points,
-          hoursToUse,
-          freeHotStone,
-        };
+        if (!email || !isAppointmentCompleteByTime(row[7], row[8], durationMinutes)) return [];
+        return applicableMembers.flatMap((member) => {
+          const memberId = loyaltyMemberId(member);
+          const bookingId = String(row[0] || '');
+          const bookingKey = `${memberId}:${bookingId}`;
+          const hasPlatinumHours = member.membershipType === 'platinum' && member.prepaidHoursBalance > 0;
+          const goldStoneNeedsScan = member.membershipType === 'gold' &&
+            /hot stone add-?on/i.test(String(row[5] || '')) && !hotStoneBookingIds.has(bookingKey) &&
+            !String(row[25] || '').includes('Gold card scanned by ');
+          if (!isRewardVisitOnOrAfterEnrollment(member.membershipType, member.paidFrom, row[7]) ||
+              earnedBookingIds.has(bookingKey) || usedBookingIds.has(bookingKey) ||
+              goldStoneNeedsScan || !(hasPlatinumHours || (fullyPaid && paidAmount > 0))) return [];
+          const freeHotStone = hotStoneBookingIds.has(bookingKey);
+          const points = fullyPaid && isRewardEligibleSession(row[5])
+            ? pointsForSessionDuration(settings.pointsPerSession, durationMinutes)
+            : 0;
+          return [{
+            id: bookingId,
+            memberId,
+            email,
+            customerName: row[1] || '',
+            memberName: member.name || '',
+            date: row[7] || '',
+            serviceName: row[5] || '',
+            paidAmount,
+            points,
+            hoursToUse: hasPlatinumHours ? Math.min(member.prepaidHoursBalance, durationMinutes / 60) : 0,
+            freeHotStone,
+          }];
+        });
       })
         .sort((a, b) => b.date.localeCompare(a.date));
       return res.status(200).json({
@@ -7673,7 +7788,7 @@ export default async function handler(req, res) {
     if (req.method === 'GET' && view === 'loyalty-gold-cards') {
       res.setHeader('Cache-Control', 'no-store');
       await ensureLoyaltyTables();
-      const cardRows = (await bqLoyaltyValuesGet('LoyaltyGoldCards!A:F')).data.values || [];
+      const cardRows = (await bqLoyaltyValuesGet('LoyaltyGoldCards!A:G')).data.values || [];
       const cards = cardRows.slice(1)
         .filter((row) => row[0] && row[1] && (row[5] || (row[3] ? 'active' : 'unassigned')) === 'unassigned')
         .map((row) => ({ cardId: row[0], token: row[1], createdAt: row[2] || '' }));
@@ -7694,7 +7809,7 @@ export default async function handler(req, res) {
       await ensureLoyaltyTables(bigquery);
       if (action === 'status') {
         const [membersResult, bookingsResult, allowedBranches] = await Promise.all([
-          bqLoyaltyValuesGet('LoyaltyMembers!A:L'), bqFetchBookingRows(bigquery),
+          bqLoyaltyValuesGet('LoyaltyMembers!A:M'), bqFetchBookingRows(bigquery),
           getDashboardBranchNames(sheets, dashboardSession),
         ]);
         const booking = (bookingsResult.data.values || []).slice(1).find((row) => String(row[0]) === bookingId);
@@ -7703,13 +7818,14 @@ export default async function handler(req, res) {
           return res.status(403).json({ message: 'This booking is outside your assigned branch access.' });
         }
         const email = normalizeLoyaltyEmail(booking[3]);
-        const member = email && (membersResult.data.values || []).slice(1)
-          .find((row) => normalizeLoyaltyEmail(row[0]) === email);
-        return res.status(200).json({ isGoldMember: Boolean(member && String(member[5] || '').trim().toLowerCase() === 'gold') });
+        const goldMembers = email
+          ? loyaltyGoldMembersForCustomer((membersResult.data.values || []).slice(1), email, booking[1])
+          : [];
+        return res.status(200).json({ isGoldMember: goldMembers.length > 0 });
       }
       const [cardsResult, membersResult, ledgerResult, bookingsResult, settings, allowedBranches] = await Promise.all([
-        bqLoyaltyValuesGet('LoyaltyGoldCards!A:F'), bqLoyaltyValuesGet('LoyaltyMembers!A:L'),
-        bqLoyaltyValuesGet('LoyaltyLedger!A:J'), bqFetchBookingRows(bigquery),
+        bqLoyaltyValuesGet('LoyaltyGoldCards!A:G'), bqLoyaltyValuesGet('LoyaltyMembers!A:M'),
+        bqLoyaltyValuesGet('LoyaltyLedger!A:K'), bqFetchBookingRows(bigquery),
         getLoyaltySettings(), getDashboardBranchNames(sheets, dashboardSession),
       ]);
       const card = (cardsResult.data.values || []).slice(1).find((row) => row[1] === token);
@@ -7717,13 +7833,17 @@ export default async function handler(req, res) {
         return res.status(409).json({ message: 'This Gold card is lost, unassigned or unavailable.' });
       }
       const email = normalizeLoyaltyEmail(card[4]);
-      const member = (membersResult.data.values || []).slice(1).find((row) => normalizeLoyaltyEmail(row[0]) === email);
+      const allMembers = (membersResult.data.values || []).slice(1);
+      const allCards = (cardsResult.data.values || []).slice(1);
+      const member = loyaltyGoldCardMember(allCards, allMembers, card);
       const bookings = (bookingsResult.data.values || []).slice(1);
       const booking = bookings.find((row) => String(row[0]) === bookingId);
       if (!member || String(member[5] || '').toLowerCase() !== 'gold') {
         return res.status(409).json({ message: 'This card is not linked to a Gold member.' });
       }
-      if (!booking || normalizeLoyaltyEmail(booking[3]) !== email) {
+      if (!booking || normalizeLoyaltyEmail(booking[3]) !== email ||
+          !loyaltyGoldMembersForCustomer(allMembers, email, booking[1])
+            .some((candidate) => loyaltyMemberId(candidate) === loyaltyMemberId(member))) {
         return res.status(404).json({ message: 'The card does not match this appointment customer.' });
       }
       if (allowedBranches && !allowedBranches.has(String(booking[4] || '').trim().toLowerCase())) {
@@ -7735,11 +7855,19 @@ export default async function handler(req, res) {
       }).formatToParts(scanInstant).map((part) => [part.type, part.value]));
       const today = `${dateParts.year}-${dateParts.month}-${dateParts.day}`;
       const month = today.slice(0, 7);
-      const ledger = (ledgerResult.data.values || []).slice(1).filter((row) => normalizeLoyaltyEmail(row[1]) === email);
+      const memberId = loyaltyMemberId(member);
+      const allLedgerEntries = (ledgerResult.data.values || []).slice(1);
+      const ledger = allLedgerEntries
+        .filter((row) => loyaltyLedgerBelongsToMember(row, member));
       const used = loyaltyHotStoneRedemptions(ledger, email, month);
       const alreadyRedeemed = ledger.some((row) => row[3] === 'HOTSTONE' && String(row[2] || '') === bookingId);
       const active = settings.enabled && isMembershipActive(member, today) && isMembershipActive(member, String(booking[7] || ''));
+      const activeGoldMembers = loyaltyGoldMembersForCustomer(allMembers, email, booking[1])
+        .filter((candidate) => isMembershipActive(candidate, today) &&
+          isMembershipActive(candidate, String(booking[7] || '')));
       const accessibleBookings = bookings.filter((row) => normalizeLoyaltyEmail(row[3]) === email &&
+        loyaltyGoldMembersForCustomer(allMembers, email, row[1])
+          .some((candidate) => loyaltyMemberId(candidate) === memberId) &&
         (!allowedBranches || allowedBranches.has(String(row[4] || '').trim().toLowerCase())));
       const accessibleIds = new Set(accessibleBookings.map((row) => String(row[0])));
       const visitTime = (time) => {
@@ -7758,7 +7886,7 @@ export default async function handler(req, res) {
           value: Number(row[5]) || 0, description: row[6], createdAt: row[7], receiptNumber: row[9] || '',
         })).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
       const details = {
-        member: { name: member[1] || '', email, paidFrom: member[11] || '', paidThrough: member[7] || '', active },
+        member: { memberId, name: member[1] || '', email, paidFrom: member[11] || '', paidThrough: member[7] || '', active },
         points: ledger.reduce((sum, row) => sum + (Number(row[4]) || 0), 0),
         hotStone: { used, allowance: settings.membershipPlans.gold.freeHotStonePerMonth, alreadyRedeemed },
         visits, history, booking: staffBooking(booking),
@@ -7817,7 +7945,9 @@ export default async function handler(req, res) {
       if (String(bookingId).startsWith('WIX-') || readPackageUsage(booking[14]) || historicalPackageVisit(bookingId, booking[5], booking[14])) {
         return res.status(409).json({ message: 'This appointment requires manual reconciliation before applying Gold benefits.' });
       }
-      if (ledger.some((row) => String(row[2] || '') === bookingId && ['REDEEM', 'EARN', 'USE'].includes(row[3]))) {
+      if (allLedgerEntries.some((row) =>
+        normalizeLoyaltyEmail(row[1]) === email && String(row[2] || '') === bookingId &&
+        ['REDEEM', 'EARN', 'USE'].includes(row[3]))) {
         return res.status(409).json({ message: 'This appointment already has loyalty activity. Reconcile it before changing its price.' });
       }
       const redeem = action === 'redeem';
@@ -7850,6 +7980,7 @@ export default async function handler(req, res) {
       const pricing = priceGoldAppointment(booking, {
         discountPercent: Number(settings.membershipPlans.gold.discountPercent), hotStone,
         redeemHotStone: redeem, previouslyRedeemed: alreadyRedeemed, coupleIndividualPrice,
+        coupleDiscountCount: /\bcouple\b/i.test(baseName) ? activeGoldMembers.length : 1,
       });
       const now = scanInstant.toISOString();
       const checkedInAt = booking[29] || now;
@@ -7857,7 +7988,7 @@ export default async function handler(req, res) {
       const audit = `${redeem && !alreadyRedeemed ? 'Gold free Hot Stone confirmed' : 'Gold card scanned'} by ${dashboardSession.email} at ${now}.` +
         (pricing.refundDue > 0 ? ` Manual refund owed: $${pricing.refundDue.toFixed(2)}; no refund issued.` : '');
       const params = {
-        bookingId, email, token, now, checkedInAt, checkedInBy, timeZone: CALENDAR_TIME_ZONE, month,
+        bookingId, email, memberId, token, now, checkedInAt, checkedInBy, timeZone: CALENDAR_TIME_ZONE, month,
         allowance: settings.membershipPlans.gold.freeHotStonePerMonth,
         serviceName: pricing.serviceName, total: pricing.total, discountPercent: pricing.discountPercent,
         discountAmount: pricing.membershipDiscountAmount,
@@ -7873,16 +8004,16 @@ export default async function handler(req, res) {
           UPDATE ${loyaltyTableRef('LoyaltyMembers')} SET updated_at = updated_at
             WHERE row_index = (SELECT MIN(row_index) FROM ${loyaltyTableRef('LoyaltyMembers')});
           ASSERT @@row_count = 1 AS 'Loyalty ledger lock unavailable';
-          ASSERT (SELECT COUNT(*) FROM ${loyaltyTableRef('LoyaltyGoldCards')} WHERE token = @token AND LOWER(TRIM(member_email)) = @email AND (status = 'active' OR (COALESCE(status, '') = '' AND COALESCE(claimed_at, '') != ''))) = 1 AS 'Gold card changed; scan again';
-          ASSERT (SELECT COUNT(*) FROM ${loyaltyTableRef('LoyaltyMembers')} WHERE LOWER(TRIM(email)) = @email AND LOWER(membership_type) = 'gold' AND COALESCE(paid_from, '') = @memberPaidFrom AND COALESCE(paid_through, '') = @memberPaidThrough) = 1 AS 'Membership changed; scan again';
-          UPDATE ${loyaltyTableRef('LoyaltyMembers')} SET updated_at = @now WHERE LOWER(TRIM(email)) = @email;
+          ASSERT (SELECT COUNT(*) FROM ${loyaltyTableRef('LoyaltyGoldCards')} WHERE token = @token AND LOWER(TRIM(member_email)) = @email AND COALESCE(NULLIF(member_id, ''), LOWER(TRIM(member_email))) = @memberId AND (status = 'active' OR (COALESCE(status, '') = '' AND COALESCE(claimed_at, '') != ''))) = 1 AS 'Gold card changed; scan again';
+          ASSERT (SELECT COUNT(*) FROM ${loyaltyTableRef('LoyaltyMembers')} WHERE COALESCE(NULLIF(member_id, ''), LOWER(TRIM(email))) = @memberId AND LOWER(TRIM(email)) = @email AND LOWER(membership_type) = 'gold' AND COALESCE(paid_from, '') = @memberPaidFrom AND COALESCE(paid_through, '') = @memberPaidThrough) = 1 AS 'Membership changed; scan again';
+          UPDATE ${loyaltyTableRef('LoyaltyMembers')} SET updated_at = @now WHERE COALESCE(NULLIF(member_id, ''), LOWER(TRIM(email))) = @memberId AND LOWER(TRIM(email)) = @email;
           ASSERT (SELECT COUNT(*) FROM ${bookingsTableRef()} WHERE booking_id = @bookingId AND ${expected.join(' AND ')}) = 1 AS 'Appointment changed; scan again';
           ASSERT (SELECT COUNT(*) FROM ${loyaltyTableRef('LoyaltyLedger')} WHERE LOWER(TRIM(email)) = @email AND booking_id = @bookingId AND type IN ('REDEEM', 'EARN', 'USE')) = 0 AS 'Loyalty activity changed; scan again';
           ${redeem && !alreadyRedeemed ? `
-          ASSERT (SELECT COUNT(*) FROM ${loyaltyTableRef('LoyaltyLedger')} WHERE LOWER(TRIM(email)) = @email AND type = 'HOTSTONE' AND FORMAT_TIMESTAMP('%Y-%m', SAFE_CAST(created_at AS TIMESTAMP), @timeZone) = @month) < @allowance AS 'Monthly Hot Stone allowance already used';
-          ASSERT (SELECT COUNT(*) FROM ${loyaltyTableRef('LoyaltyLedger')} WHERE LOWER(TRIM(email)) = @email AND booking_id = @bookingId AND type = 'HOTSTONE') = 0 AS 'Hot Stone already recorded';
-          INSERT INTO ${loyaltyTableRef('LoyaltyLedger')} (row_index, transaction_id, email, booking_id, type, points, reward_value, description, created_at, hours, receipt_no)
-          SELECT COALESCE(MAX(row_index), 1) + 1, @transactionId, @email, @bookingId, 'HOTSTONE', '0', '0', 'Gold monthly free Hot Stone add-on', @now, '0', '' FROM ${loyaltyTableRef('LoyaltyLedger')};` : ''}
+          ASSERT (SELECT COUNT(*) FROM ${loyaltyTableRef('LoyaltyLedger')} WHERE COALESCE(NULLIF(member_id, ''), LOWER(TRIM(email))) = @memberId AND type = 'HOTSTONE' AND FORMAT_TIMESTAMP('%Y-%m', SAFE_CAST(created_at AS TIMESTAMP), @timeZone) = @month) < @allowance AS 'Monthly Hot Stone allowance already used';
+          ASSERT (SELECT COUNT(*) FROM ${loyaltyTableRef('LoyaltyLedger')} WHERE COALESCE(NULLIF(member_id, ''), LOWER(TRIM(email))) = @memberId AND booking_id = @bookingId AND type = 'HOTSTONE') = 0 AS 'Hot Stone already recorded';
+          INSERT INTO ${loyaltyTableRef('LoyaltyLedger')} (row_index, transaction_id, email, booking_id, type, points, reward_value, description, created_at, hours, receipt_no, member_id)
+          SELECT COALESCE(MAX(row_index), 1) + 1, @transactionId, @email, @bookingId, 'HOTSTONE', '0', '0', 'Gold monthly free Hot Stone add-on', @now, '0', '', @memberId FROM ${loyaltyTableRef('LoyaltyLedger')};` : ''}
           UPDATE ${bookingsTableRef()} SET service_name = @serviceName, total = @total, membership_type = 'gold',
             discount_percent = @discountPercent, membership_discount_amount = @discountAmount,
             checked_in_at = @checkedInAt, checked_in_by = @checkedInBy, status_notes = @statusNotes WHERE booking_id = @bookingId;
@@ -7905,7 +8036,7 @@ export default async function handler(req, res) {
         return res.status(400).json({ message: 'This loyalty card link is invalid.' });
       }
       await ensureLoyaltyTables();
-      const cardRows = (await bqLoyaltyValuesGet('LoyaltyGoldCards!A:F')).data.values || [];
+      const cardRows = (await bqLoyaltyValuesGet('LoyaltyGoldCards!A:G')).data.values || [];
       const card = cardRows.slice(1).find((row) => row[1] === token);
       if (!card) return res.status(404).json({ message: 'This loyalty card was not found.' });
       const status = card[5] || (card[3] ? 'active' : 'unassigned');
@@ -7923,17 +8054,19 @@ export default async function handler(req, res) {
       }
       const email = normalizeLoyaltyEmail(card[4]);
       const [memberRows, ledgerRows, settings] = await Promise.all([
-        bqLoyaltyValuesGet('LoyaltyMembers!A:L'),
-        bqLoyaltyValuesGet('LoyaltyLedger!A:J'),
+        bqLoyaltyValuesGet('LoyaltyMembers!A:M'),
+        bqLoyaltyValuesGet('LoyaltyLedger!A:K'),
         getLoyaltySettings(),
       ]);
-      const member = (memberRows.data.values || []).slice(1).find((row) => normalizeLoyaltyEmail(row[0]) === email);
+      const allMembers = (memberRows.data.values || []).slice(1);
+      const member = loyaltyGoldCardMember(cardRows.slice(1), allMembers, card);
       if (!member) return res.status(404).json({ message: 'This card is not linked to an active member record. Ask the clinic for help.' });
-      const transactions = (ledgerRows.data.values || []).slice(1).filter((row) => normalizeLoyaltyEmail(row[1]) === email);
+      const transactions = (ledgerRows.data.values || []).slice(1)
+        .filter((row) => loyaltyLedgerBelongsToMember(row, member));
       const pointsBalance = transactions.reduce((balance, row) => balance + (Number(row[4]) || 0), 0);
       const membershipType = String(member[5] || 'regular').toLowerCase();
       const membershipActive = membershipType === 'platinum'
-        ? loyaltyPlatinumHoursBalance(memberRows.data.values.slice(1), ledgerRows.data.values.slice(1), member[6], email) > 0
+        ? loyaltyPlatinumHoursBalance(allMembers, ledgerRows.data.values.slice(1), member[6], email) > 0
         : isMembershipActive(member);
       const membership = {
         membershipType,
@@ -7944,6 +8077,7 @@ export default async function handler(req, res) {
       return res.status(200).json({
         access: staffAccess ? 'staff' : 'public',
         card: { cardId: card[0], status },
+        memberId: loyaltyMemberId(member),
         canManageRewards,
         canMarkLost: canManageRewards,
         rewards: {
@@ -7953,7 +8087,7 @@ export default async function handler(req, res) {
           redemptionDiscountPercent: settings.redemptionDiscountPercent,
         },
         membership,
-        ...(staffAccess ? { member: { name: member[1] || '', email, phone: member[2] || '' } } : {}),
+        ...(staffAccess ? { member: { memberId: loyaltyMemberId(member), name: member[1] || '', email, phone: member[2] || '' } } : {}),
       });
     }
 
@@ -7964,20 +8098,21 @@ export default async function handler(req, res) {
         return res.status(400).json({ message: 'This loyalty card link is invalid.' });
       }
       await ensureLoyaltyTables();
-      const cardRows = (await bqLoyaltyValuesGet('LoyaltyGoldCards!A:F')).data.values || [];
+      const cardRows = (await bqLoyaltyValuesGet('LoyaltyGoldCards!A:G')).data.values || [];
       const card = cardRows.slice(1).find((row) => row[1] === token);
       const status = card?.[5] || (card?.[3] ? 'active' : 'unassigned');
       if (!card || status !== 'active') {
         return res.status(409).json({ message: 'Only an active Gold card can start a member booking.' });
       }
       const email = normalizeLoyaltyEmail(card[4]);
-      const memberRows = (await bqLoyaltyValuesGet('LoyaltyMembers!A:L')).data.values || [];
-      const member = memberRows.slice(1).find((row) => normalizeLoyaltyEmail(row[0]) === email);
+      const memberRows = (await bqLoyaltyValuesGet('LoyaltyMembers!A:M')).data.values || [];
+      const member = loyaltyGoldCardMember(cardRows.slice(1), memberRows.slice(1), card);
       if (!member) return res.status(404).json({ message: 'This card is not linked to an active member record.' });
       const bookingRows = (await bqFetchBookingRows(getBigQueryClient())).data.values || [];
       const previousBooking = bookingRows.slice(1)
         .filter((row) =>
           normalizeLoyaltyEmail(row[3]) === email &&
+          loyaltyMemberNameMatchesCustomer(member[1], row[1]) &&
           row[4] && row[5] &&
           !/couple/i.test(String(row[5])) &&
           !String(row[0] || '').startsWith('WIX-') &&
@@ -8094,10 +8229,46 @@ export default async function handler(req, res) {
       }
       await ensureLoyaltyTables();
       const goldCardRows = membershipType === 'gold'
-        ? (await bqLoyaltyValuesGet('LoyaltyGoldCards!A:F')).data.values || []
+        ? (await bqLoyaltyValuesGet('LoyaltyGoldCards!A:G')).data.values || []
         : [];
+      const membersResult = await bqLoyaltyValuesGet('LoyaltyMembers!A:M');
+      const rows = membersResult.data.values || [];
+      const sameEmailRows = rows.slice(1).map((row, index) => ({ row, index: index + 1 }))
+        .filter(({ row }) => normalizeLoyaltyEmail(row[0]) === email);
+      const requestedMemberId = String(req.body?.memberId || '').trim();
+      const requestedCard = goldCardRows.slice(1).find((row) => row[1] === goldCardToken);
+      const cardMemberId = String(requestedCard?.[6] || '');
+      let existingIndex = -1;
+      if (membershipType === 'gold') {
+        const identity = requestedMemberId || cardMemberId;
+        if (identity) existingIndex = rows.findIndex((row, index) => index > 0 && loyaltyMemberId(row) === identity);
+        if (existingIndex < 1) {
+          const named = sameEmailRows.find(({ row }) =>
+            String(row[5] || '').toLowerCase() === 'gold' &&
+            (String(row[1] || '').trim().toLowerCase() === name.toLowerCase() ||
+             loyaltyMemberNameMatchesCustomer(name, row[1]) ||
+             loyaltyMemberNameMatchesCustomer(row[1], name)),
+          );
+          if (named) existingIndex = named.index;
+        }
+        if (existingIndex < 1) {
+          const standard = sameEmailRows.filter(({ row }) =>
+            String(row[5] || '').toLowerCase() === 'regular' &&
+            (!String(row[1] || '').trim() ||
+             loyaltyMemberNameMatchesCustomer(row[1], name) ||
+             loyaltyMemberNameMatchesCustomer(name, row[1])),
+          );
+          if (standard.length === 1) existingIndex = standard[0].index;
+        }
+      } else {
+        existingIndex = rows.findIndex((row, index) => index > 0 && normalizeLoyaltyEmail(row[0]) === email);
+      }
+      if (existingIndex >= 1 && (goldCardToken || autoAssignGoldCard) &&
+          !['regular', 'gold'].includes(String(rows[existingIndex][5] || '').toLowerCase())) {
+        return res.status(409).json({ message: 'This email is already enrolled in another membership. Contact the clinic before linking a Gold card.' });
+      }
       if (goldCardToken) {
-        const cardRow = goldCardRows.slice(1).find((row) => row[1] === goldCardToken);
+        const cardRow = requestedCard;
         if (!cardRow) return res.status(404).json({ message: 'This Gold card was not found. Generate or check the card again.' });
         const cardStatus = cardRow[5] || (cardRow[3] ? 'active' : 'unassigned');
         if (dashboardSession?.role !== 'owner' && cardStatus !== 'unassigned') {
@@ -8106,23 +8277,21 @@ export default async function handler(req, res) {
         if (cardStatus === 'lost') {
           return res.status(409).json({ message: 'This Gold card is marked lost. Scan an unassigned replacement card instead.' });
         }
-        if (cardStatus === 'active' && normalizeLoyaltyEmail(cardRow[4]) !== email) {
+        if (cardStatus === 'active' &&
+            (normalizeLoyaltyEmail(cardRow[4]) !== email || existingIndex < 1 ||
+             (cardRow[6] && String(cardRow[6]) !== loyaltyMemberId(rows[existingIndex])))) {
           return res.status(409).json({ message: 'This Gold card has already been assigned to another member.' });
         }
+        const memberId = existingIndex >= 1 ? loyaltyMemberId(rows[existingIndex]) : '';
         const memberAlreadyHasCard = goldCardRows.slice(1).some((row) =>
           row[1] !== goldCardToken &&
           (row[5] || (row[3] ? 'active' : 'unassigned')) === 'active' &&
-          normalizeLoyaltyEmail(row[4]) === email,
+          (String(row[6] || normalizeLoyaltyEmail(row[4])) === memberId ||
+           (!row[6] && memberId === email && normalizeLoyaltyEmail(row[4]) === email)),
         );
         if (memberAlreadyHasCard) {
           return res.status(409).json({ message: 'This member already has a Gold card assigned.' });
         }
-      }
-      const membersResult = await bqLoyaltyValuesGet('LoyaltyMembers!A:L');
-      const rows = membersResult.data.values || [];
-      const existingIndex = rows.findIndex((row, index) => index > 0 && normalizeLoyaltyEmail(row[0]) === email);
-      if ((goldCardToken || autoAssignGoldCard) && existingIndex >= 1 && !['regular', 'gold'].includes(String(rows[existingIndex][5] || '').toLowerCase())) {
-        return res.status(409).json({ message: 'This email is already enrolled in another membership. Contact the clinic before linking a Gold card.' });
       }
       if (membershipType === 'platinum' && !companyContactEmail) {
         companyContactEmail = normalizeLoyaltyEmail(rows.slice(1).find((row) =>
@@ -8153,8 +8322,12 @@ export default async function handler(req, res) {
       }
       const now = new Date().toISOString();
       const existing = existingIndex >= 1 ? rows[existingIndex] : [];
+      const memberId = membershipType === 'gold'
+        ? String(existing[12] || (existingIndex >= 1 || sameEmailRows.length === 0 ? email : crypto.randomUUID()))
+        : String(existing[12] || '');
       const member = {
         email,
+        memberId,
         name,
         phone,
         enrolledAt: existing[3] || now,
@@ -8166,16 +8339,16 @@ export default async function handler(req, res) {
         companyContactEmail: membershipType === 'platinum' ? companyContactEmail : '',
         isPrimaryContact: isPrimaryOwner,
       };
-      const values = [email, name, phone, member.enrolledAt, now, member.membershipType, member.organization, member.paidThrough, member.companyId, member.companyContactEmail, isPrimaryOwner ? 'Y' : '', member.paidFrom];
+      const values = [email, name, phone, member.enrolledAt, now, member.membershipType, member.organization, member.paidThrough, member.companyId, member.companyContactEmail, isPrimaryOwner ? 'Y' : '', member.paidFrom, member.memberId];
       if (existingIndex >= 1) {
-        await bqLoyaltyValuesUpdate(`LoyaltyMembers!A${existingIndex + 1}:L${existingIndex + 1}`, [values]);
+        await bqLoyaltyValuesUpdate(`LoyaltyMembers!A${existingIndex + 1}:M${existingIndex + 1}`, [values]);
       } else {
-        await bqLoyaltyValuesAppend('LoyaltyMembers!A:L', [values]);
+        await bqLoyaltyValuesAppend('LoyaltyMembers!A:M', [values]);
       }
       let assignedGoldCard = null;
       if (membershipType === 'gold') {
         if (goldCardToken) {
-          if (!(await claimLoyaltyGoldCard(goldCardToken, email, now))) {
+          if (!(await claimLoyaltyGoldCard(goldCardToken, email, now, memberId))) {
             return res.status(409).json({ message: 'Another staff member assigned this Gold card at the same time. Refresh the card and member lists.' });
           }
           const row = goldCardRows.slice(1).find((candidate) => candidate[1] === goldCardToken);
@@ -8183,18 +8356,19 @@ export default async function handler(req, res) {
         } else {
           const existingCard = goldCardRows.slice(1).find((row) =>
             (row[5] || (row[3] ? 'active' : 'unassigned')) === 'active' &&
-            normalizeLoyaltyEmail(row[4]) === email,
+            normalizeLoyaltyEmail(row[4]) === email &&
+            String(row[6] || normalizeLoyaltyEmail(row[4])) === memberId,
           );
           if (existingCard) {
             assignedGoldCard = { cardId: existingCard[0], token: existingCard[1] };
           } else {
-            if (autoAssignGoldCard) assignedGoldCard = await assignAvailableGoldCard(goldCardRows.slice(1), email, now);
+            if (autoAssignGoldCard) assignedGoldCard = await assignAvailableGoldCard(goldCardRows.slice(1), email, now, memberId);
             if (!assignedGoldCard) {
               const existingIds = new Set(goldCardRows.slice(1).map((row) => row[0]).filter(Boolean));
               const existingTokens = new Set(goldCardRows.slice(1).map((row) => row[1]).filter(Boolean));
               assignedGoldCard = createUniqueGoldCard(existingIds, existingTokens, now);
-              await bqLoyaltyValuesAppend('LoyaltyGoldCards!A:F', [[
-                assignedGoldCard.cardId, assignedGoldCard.token, now, now, email, 'active',
+              await bqLoyaltyValuesAppend('LoyaltyGoldCards!A:G', [[
+                assignedGoldCard.cardId, assignedGoldCard.token, now, now, email, 'active', memberId,
               ]]);
             }
           }
@@ -8269,16 +8443,26 @@ export default async function handler(req, res) {
 
     if (req.method === 'POST' && view === 'loyalty-remove-member') {
       const email = normalizeLoyaltyEmail(req.body?.email);
+      const requestedMemberId = String(req.body?.memberId || '').trim();
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
         return res.status(400).json({ message: 'A valid member email is required.' });
       }
       await ensureLoyaltyTables();
-      const membersResult = await bqLoyaltyValuesGet('LoyaltyMembers!A:J');
+      const membersResult = await bqLoyaltyValuesGet('LoyaltyMembers!A:M');
       const rows = membersResult.data.values || [];
-      const rowIndex = rows.findIndex((row, index) => index > 0 && normalizeLoyaltyEmail(row[0]) === email);
+      const matchingIndexes = rows.map((row, index) => ({ row, index }))
+        .filter(({ row, index }) => index > 0 && normalizeLoyaltyEmail(row[0]) === email);
+      if (matchingIndexes.length > 1 && !requestedMemberId) {
+        return res.status(409).json({ message: 'Choose the individual member record to remove.' });
+      }
+      const selected = matchingIndexes.find(({ row }) =>
+        !requestedMemberId || loyaltyMemberId(row) === requestedMemberId,
+      );
+      const rowIndex = selected?.index ?? -1;
       if (rowIndex < 1) return res.status(404).json({ message: 'No loyalty member was found for that email.' });
       const removedMember = {
         email,
+        memberId: loyaltyMemberId(rows[rowIndex]),
         name: rows[rowIndex][1] || '',
         membershipType: String(rows[rowIndex][5] || '').toLowerCase(),
         organization: rows[rowIndex][6] || '',
@@ -8391,20 +8575,35 @@ export default async function handler(req, res) {
         return res.status(400).json({ message: 'Choose whether to clear one member or the entire ledger.' });
       }
       const email = normalizeLoyaltyEmail(req.body?.email);
-      if (scope === 'member' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-        return res.status(400).json({ message: 'A valid member email is required to clear a single ledger.' });
+      const requestedMemberId = String(req.body?.memberId || '').trim();
+      if (scope === 'member' && !requestedMemberId && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return res.status(400).json({ message: 'Choose a member to clear a single ledger.' });
       }
       // Wiping every entry is unrecoverable, so require the exact phrase the UI shows.
       if (scope === 'all' && String(req.body?.confirm || '').trim().toUpperCase() !== LOYALTY_LEDGER_RESET_PHRASE) {
         return res.status(400).json({ message: `Type ${LOYALTY_LEDGER_RESET_PHRASE} to confirm clearing the entire ledger.` });
       }
       await ensureLoyaltyTables();
-      const ledgerRows = (await bqLoyaltyValuesGet('LoyaltyLedger!A:J')).data.values || [];
+      let member;
+      if (scope === 'member') {
+        const memberRows = (await bqLoyaltyValuesGet('LoyaltyMembers!A:M')).data.values?.slice(1) || [];
+        const matches = memberRows.filter((row) =>
+          requestedMemberId
+            ? loyaltyMemberId(row) === requestedMemberId
+            : normalizeLoyaltyEmail(row[0]) === email,
+        );
+        if (matches.length > 1) {
+          return res.status(409).json({ message: 'This email belongs to multiple loyalty members. Select the specific member to clear.' });
+        }
+        member = matches[0];
+        if (!member) return res.status(404).json({ message: 'That loyalty member could not be found.' });
+      }
+      const ledgerRows = (await bqLoyaltyValuesGet('LoyaltyLedger!A:K')).data.values || [];
       const rowNumbers = [];
       for (let index = 1; index < ledgerRows.length; index += 1) {
         const row = ledgerRows[index] || [];
         if (!row.some((cell) => String(cell || '').trim())) continue;
-        if (scope === 'member' && normalizeLoyaltyEmail(row[1]) !== email) continue;
+        if (scope === 'member' && !loyaltyLedgerBelongsToMember(row, member)) continue;
         rowNumbers.push(index + 1);
       }
       if (!rowNumbers.length) {
@@ -8415,7 +8614,7 @@ export default async function handler(req, res) {
         });
       }
       await bqLoyaltyDeleteRows('LoyaltyLedger', rowNumbers);
-      return res.status(200).json({ scope, email: scope === 'member' ? email : '', clearedCount: rowNumbers.length });
+      return res.status(200).json({ scope, email: scope === 'member' ? normalizeLoyaltyEmail(member[0]) : '', clearedCount: rowNumbers.length });
     }
 
     if (req.method === 'POST' && view === 'loyalty-topup') {
@@ -8504,13 +8703,18 @@ export default async function handler(req, res) {
         return res.status(400).json({ message: 'Enter a valid paid-from date on or before the paid-through date.' });
       }
       const settings = await getLoyaltySettings();
-      const membersResult = await bqLoyaltyValuesGet('LoyaltyMembers!A:L');
+      const requestedMemberId = String(req.body?.memberId || '').trim();
+      const membersResult = await bqLoyaltyValuesGet('LoyaltyMembers!A:M');
       const rows = membersResult.data.values || [];
       const matches = rows.slice(1).map((row, index) => ({ row, rowNumber: index + 2 }))
         .filter(({ row }) => organization
           ? String(row[5] || '').toLowerCase() === 'silver' && String(row[6] || '').trim().toLowerCase() === organization.toLowerCase()
-          : normalizeLoyaltyEmail(row[0]) === email && String(row[5] || '').toLowerCase() === 'gold');
+          : normalizeLoyaltyEmail(row[0]) === email && String(row[5] || '').toLowerCase() === 'gold' &&
+            (!requestedMemberId || loyaltyMemberId(row) === requestedMemberId));
       if (!matches.length) return res.status(404).json({ message: 'No matching Gold member or Silver corporate account was found.' });
+      if (!organization && !requestedMemberId && matches.length > 1) {
+        return res.status(409).json({ message: 'Choose the individual Gold member before recording payment.' });
+      }
       if (!organization && paidThrough !== membershipDateAfterMonths(paidFrom, Number(settings.membershipPlans.gold.durationMonths))) {
         return res.status(409).json({ message: 'Gold dates must match the configured plan duration. Refresh and try again.' });
       }
@@ -8521,6 +8725,7 @@ export default async function handler(req, res) {
       for (const { row, rowNumber } of matches) {
         const member = {
           email: normalizeLoyaltyEmail(row[0]),
+          memberId: loyaltyMemberId(row),
           name: row[1] || '',
           membershipType: String(row[5] || '').toLowerCase(),
           organization: row[6] || '',
@@ -8552,6 +8757,7 @@ export default async function handler(req, res) {
 
     if (req.method === 'POST' && view === 'loyalty-award') {
       const bookingId = String(req.body?.bookingId || '').trim();
+      const requestedMemberId = String(req.body?.memberId || '').trim();
       if (bookingId.startsWith('WIX-')) {
         return res.status(409).json({ message: 'Historical Wix bookings cannot consume current loyalty benefits or earn retroactive points.' });
       }
@@ -8562,8 +8768,8 @@ export default async function handler(req, res) {
       if (!settings.enabled) return res.status(409).json({ message: 'The loyalty program is currently paused.' });
       const bigquery = getBigQueryClient();
       const [membersResult, ledgerResult, bookingsResult] = await Promise.all([
-        bqLoyaltyValuesGet('LoyaltyMembers!A:L'),
-        bqLoyaltyValuesGet('LoyaltyLedger!A:J'),
+        bqLoyaltyValuesGet('LoyaltyMembers!A:M'),
+        bqLoyaltyValuesGet('LoyaltyLedger!A:K'),
         bqFetchBookingRows(bigquery),
       ]);
       const bookingRows = bookingsResult.data.values || [];
@@ -8574,13 +8780,26 @@ export default async function handler(req, res) {
       if (readPackageUsage(booking[14])) return res.status(409).json({ message: 'This visit is covered by a prepaid package and cannot also consume loyalty benefits.' });
       const email = normalizeLoyaltyEmail(booking[3]);
       const memberRows = (membersResult.data.values || []).slice(1);
-      const member = memberRows.find((row) => normalizeLoyaltyEmail(row[0]) === email);
-      if (!member) return res.status(409).json({ message: 'This customer is not enrolled in the loyalty program.' });
+      const emailMembers = memberRows.filter((row) => normalizeLoyaltyEmail(row[0]) === email);
+      const goldMembers = loyaltyGoldMembersForCustomer(emailMembers, email, booking[1]);
+      const applicableMembers = goldMembers.length
+        ? goldMembers
+        : emailMembers.filter((row) => String(row[5] || '').toLowerCase() !== 'gold');
+      if (!applicableMembers.length) return res.status(409).json({ message: 'This customer is not enrolled in the loyalty program.' });
+      if (applicableMembers.length > 1 && !requestedMemberId) {
+        return res.status(409).json({ message: 'Choose which Gold member should receive points for this visit.' });
+      }
+      const member = requestedMemberId
+        ? applicableMembers.find((row) => loyaltyMemberId(row) === requestedMemberId)
+        : applicableMembers[0];
+      if (!member) return res.status(409).json({ message: 'This member is not associated with the appointment.' });
+      const memberId = loyaltyMemberId(member);
       if (!isRewardVisitOnOrAfterEnrollment(member[5], member[11], booking[7])) {
         return res.status(409).json({ message: 'Gold members can only earn points for visits on or after their enrollment date.' });
       }
       const ledgerRows = (ledgerResult.data.values || []).slice(1);
-      if (ledgerRows.some((row) => ['EARN', 'USE'].includes(row[3]) && normalizeLoyaltyEmail(row[1]) === email && String(row[2] || '') === bookingId)) {
+      if (ledgerRows.some((row) => ['EARN', 'USE'].includes(row[3]) &&
+          String(row[2] || '') === bookingId && loyaltyLedgerBelongsToMember(row, member))) {
         return res.status(200).json({ alreadyAwarded: true, bookingId });
       }
       const total = Number(booking[11]) || 0;
@@ -8589,7 +8808,7 @@ export default async function handler(req, res) {
       const isPlatinum = String(member[5] || '').toLowerCase() === 'platinum';
       const isGold = String(member[5] || '').toLowerCase() === 'gold';
       const hotStoneRecorded = ledgerRows.some((row) => row[3] === 'HOTSTONE' &&
-        normalizeLoyaltyEmail(row[1]) === email && String(row[2] || '') === bookingId);
+        String(row[2] || '') === bookingId && loyaltyLedgerBelongsToMember(row, member));
       if (isGold && /hot stone add-?on/i.test(String(booking[5] || '')) && !hotStoneRecorded &&
           !String(booking[25] || '').includes('Gold card scanned by ')) {
         return res.status(409).json({ message: 'Scan the Gold card in appointment details before recording this Hot Stone visit.' });
@@ -8614,14 +8833,14 @@ export default async function handler(req, res) {
       if (hoursUsed) {
         ledgerEntries.push([
           crypto.randomUUID(), email, bookingId, 'USE', 0, 0,
-          `Platinum session usage: ${booking[5] || 'massage service'}`, createdAt, -hoursUsed,
+          `Platinum session usage: ${booking[5] || 'massage service'}`, createdAt, -hoursUsed, '', memberId,
         ]);
       }
       if (points > 0) {
         ledgerEntries.push([
           crypto.randomUUID(), email, bookingId, 'EARN', points, 0,
           `Completed visit: ${booking[5] || 'massage service'}`,
-          createdAt, 0,
+          createdAt, 0, '', memberId,
         ]);
       }
       if (ledgerEntries.length) {
@@ -8632,19 +8851,19 @@ export default async function handler(req, res) {
               UPDATE ${loyaltyTableRef('LoyaltyMembers')} SET updated_at = updated_at
                 WHERE row_index = (SELECT MIN(row_index) FROM ${loyaltyTableRef('LoyaltyMembers')});
               ASSERT @@row_count = 1 AS 'Loyalty ledger lock unavailable';
-              UPDATE ${loyaltyTableRef('LoyaltyMembers')} SET updated_at = @now WHERE LOWER(TRIM(email)) = @email AND LOWER(membership_type) = 'gold';
+              UPDATE ${loyaltyTableRef('LoyaltyMembers')} SET updated_at = @now WHERE COALESCE(NULLIF(member_id, ''), LOWER(TRIM(email))) = @memberId AND LOWER(TRIM(email)) = @email AND LOWER(membership_type) = 'gold';
               ASSERT @@row_count = 1 AS 'Membership changed; refresh and retry';
               ASSERT (SELECT COUNT(*) FROM ${bookingsTableRef()} WHERE booking_id = @bookingId AND COALESCE(total, 0) = @total AND COALESCE(paid_amount, 0) = @paid AND COALESCE(service_name, '') = @service AND COALESCE(status_notes, '') = @statusNotes) = 1 AS 'Booking changed; refresh and retry';
               UPDATE ${bookingsTableRef()} SET status_notes = status_notes WHERE booking_id = @bookingId;
-              ASSERT (SELECT COUNT(*) FROM ${loyaltyTableRef('LoyaltyLedger')} WHERE LOWER(TRIM(email)) = @email AND booking_id = @bookingId AND type IN ('EARN', 'USE')) = 0 AS 'Visit already recorded';
-              INSERT INTO ${loyaltyTableRef('LoyaltyLedger')} (row_index, transaction_id, email, booking_id, type, points, reward_value, description, created_at, hours, receipt_no)
-              SELECT COALESCE(MAX(row_index), 1) + 1, @transactionId, @email, @bookingId, 'EARN', @points, '0', @description, @now, '0', '' FROM ${loyaltyTableRef('LoyaltyLedger')};
+              ASSERT (SELECT COUNT(*) FROM ${loyaltyTableRef('LoyaltyLedger')} WHERE COALESCE(NULLIF(member_id, ''), LOWER(TRIM(email))) = @memberId AND booking_id = @bookingId AND type IN ('EARN', 'USE')) = 0 AS 'Visit already recorded';
+              INSERT INTO ${loyaltyTableRef('LoyaltyLedger')} (row_index, transaction_id, email, booking_id, type, points, reward_value, description, created_at, hours, receipt_no, member_id)
+              SELECT COALESCE(MAX(row_index), 1) + 1, @transactionId, @email, @bookingId, 'EARN', @points, '0', @description, @now, '0', '', @memberId FROM ${loyaltyTableRef('LoyaltyLedger')};
               COMMIT TRANSACTION;`,
-            params: { email, bookingId, now: createdAt, total, paid: paidAmount, service: String(booking[5] || ''),
+            params: { email, memberId, bookingId, now: createdAt, total, paid: paidAmount, service: String(booking[5] || ''),
               statusNotes: String(booking[25] || ''), transactionId: entry[0], points: String(points), description: entry[6] },
           });
         } else {
-          await bqLoyaltyValuesAppend('LoyaltyLedger!A:J', ledgerEntries);
+          await bqLoyaltyValuesAppend('LoyaltyLedger!A:K', ledgerEntries);
         }
       }
       if (!points && !hoursUsed && !freeHotStone) {
@@ -8656,7 +8875,7 @@ export default async function handler(req, res) {
       const hoursBalance = isPlatinum ? loyaltyPlatinumHoursBalance(memberRows, [...ledgerRows, ...ledgerEntries], member[6], email) : 0;
       try {
         const pointsBalance = ledgerRows
-          .filter((row) => normalizeLoyaltyEmail(row[1]) === email)
+          .filter((row) => loyaltyLedgerBelongsToMember(row, member))
           .reduce((sum, row) => sum + (Number(row[4]) || 0), 0) + points;
         await sendFormattedLoyaltyEmail(createGmailApi(), {
           email,
@@ -8706,6 +8925,7 @@ export default async function handler(req, res) {
 
     if (req.method === 'POST' && view === 'loyalty-redeem') {
       const email = normalizeLoyaltyEmail(req.body?.email);
+      const requestedMemberId = String(req.body?.memberId || '').trim();
       const points = Number(req.body?.points);
       const bookingId = String(req.body?.bookingId || '').trim();
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !bookingId || bookingId.length > 100) {
@@ -8718,19 +8938,29 @@ export default async function handler(req, res) {
       }
       const bigquery = getBigQueryClient();
       const [membersResult, ledgerResult, bookingsResult] = await Promise.all([
-        bqLoyaltyValuesGet('LoyaltyMembers!A:J'),
-        bqLoyaltyValuesGet('LoyaltyLedger!A:J'),
+        bqLoyaltyValuesGet('LoyaltyMembers!A:M'),
+        bqLoyaltyValuesGet('LoyaltyLedger!A:K'),
         bqFetchBookingRows(bigquery),
       ]);
-      const member = (membersResult.data.values || []).slice(1)
-        .find((row) => normalizeLoyaltyEmail(row[0]) === email);
+      const emailMembers = (membersResult.data.values || []).slice(1)
+        .filter((row) => normalizeLoyaltyEmail(row[0]) === email);
+      if (emailMembers.length > 1 && !requestedMemberId) {
+        return res.status(409).json({ message: 'Choose the individual member whose points you want to redeem.' });
+      }
+      const member = emailMembers.find((row) =>
+        !requestedMemberId || loyaltyMemberId(row) === requestedMemberId,
+      );
       if (!member) return res.status(404).json({ message: 'Loyalty member was not found.' });
+      const memberId = loyaltyMemberId(member);
       const bookingRows = bookingsResult.data.values || [];
       const hasHeader = bookingRows[0]?.[0] === 'Booking ID';
       const booking = bookingRows.find((row, index) =>
         index >= (hasHeader ? 1 : 0) && String(row[0] || '') === bookingId,
       );
-      if (!booking || normalizeLoyaltyEmail(booking[3]) !== email) {
+      if (!booking || normalizeLoyaltyEmail(booking[3]) !== email ||
+          (String(member[5] || '').toLowerCase() === 'gold' &&
+           !loyaltyGoldMembersForCustomer(emailMembers, email, booking[1])
+             .some((candidate) => loyaltyMemberId(candidate) === memberId))) {
         return res.status(404).json({ message: 'The selected receipt booking was not found for this loyalty member.' });
       }
       if (readPackageUsage(booking[14])) return res.status(409).json({ message: 'A package-covered visit cannot also redeem a loyalty discount.' });
@@ -8741,10 +8971,10 @@ export default async function handler(req, res) {
       if (booking[18]) {
         return res.status(409).json({ message: `Receipt ${booking[18]} has already been issued. Select a paid booking before its receipt is issued.` });
       }
-      const memberTransactions = (ledgerResult.data.values || []).slice(1)
-        .filter((row) => normalizeLoyaltyEmail(row[1]) === email);
-      if (memberTransactions.some((row) =>
-        row[3] === 'REDEEM' && String(row[2] || '') === bookingId,
+      const allTransactions = (ledgerResult.data.values || []).slice(1);
+      const memberTransactions = allTransactions.filter((row) => loyaltyLedgerBelongsToMember(row, member));
+      if (allTransactions.some((row) =>
+        normalizeLoyaltyEmail(row[1]) === email && row[3] === 'REDEEM' && String(row[2] || '') === bookingId,
       )) {
         return res.status(409).json({ message: 'A loyalty redemption is already linked to this booking.' });
       }
@@ -8756,7 +8986,7 @@ export default async function handler(req, res) {
         return res.status(409).json({ message: 'The selected points redemption is greater than the eligible pre-tax purchase amount.' });
       }
       const now = new Date().toISOString();
-      await bqLoyaltyValuesAppend('LoyaltyLedger!A:J', [[crypto.randomUUID(), email, bookingId, 'REDEEM', -points, rewardValue, `Redeemed for $${rewardValue.toFixed(2)}; pending receipt for booking ${bookingId}`, now, 0, '']]);
+      await bqLoyaltyValuesAppend('LoyaltyLedger!A:K', [[crypto.randomUUID(), email, bookingId, 'REDEEM', -points, rewardValue, `Redeemed for $${rewardValue.toFixed(2)}; pending receipt for booking ${bookingId}`, now, 0, '', memberId]]);
       const pointsBalance = balance - points;
       let emailSent = false;
       let emailError = '';
@@ -11704,7 +11934,9 @@ export default async function handler(req, res) {
       return res.status(400).json({ message: 'The service subtotal and tax rate are invalid.' });
     }
     const loyaltySettings = await getLoyaltySettings();
-    const memberBenefit = loyaltySettings.enabled ? await getMemberBenefit(sheets, payload.email, loyaltySettings, payload.date) : null;
+    const memberBenefit = loyaltySettings.enabled
+      ? await getMemberBenefit(sheets, payload.email, loyaltySettings, payload.date, payload.customerName)
+      : null;
     let serviceSubtotal = payload.serviceSubtotalAmount === undefined ? null : Number(payload.serviceSubtotalAmount);
     const hotStoneSubtotal = payload.hotStoneSubtotalAmount === undefined ? null : Number(payload.hotStoneSubtotalAmount);
     const platinumSurcharge = payload.platinumSurchargeAmount === undefined ? null : Number(payload.platinumSurchargeAmount);
@@ -11740,7 +11972,8 @@ export default async function handler(req, res) {
     let discountAmount;
     let discountBase = subtotal;
     if (hasPriceBreakdown) {
-      const serviceDiscount = Math.round((coupleIndividualPrice ?? serviceSubtotal) * (memberBenefit?.discountPercent || 0)) / 100;
+      const serviceDiscount = Math.round((coupleIndividualPrice ?? serviceSubtotal) *
+        (memberBenefit?.discountPercent || 0) * (memberBenefit?.discountCount || 1)) / 100;
       const hotStoneDiscount = hotStoneSubtotal > 0
         ? memberBenefit?.type === 'gold' && memberBenefit.freeHotStoneAvailable
           ? hotStoneSubtotal
@@ -11755,7 +11988,8 @@ export default async function handler(req, res) {
         ? subtotal
         : isHotStoneAddon && memberBenefit?.type === 'platinum'
           ? Math.min(subtotal, Number(memberBenefit.hotStoneDiscount) || 0)
-          : Math.round((coupleIndividualPrice ?? subtotal) * (memberBenefit?.discountPercent || 0)) / 100;
+          : Math.round((coupleIndividualPrice ?? subtotal) * (memberBenefit?.discountPercent || 0) *
+            (isCoupleService ? memberBenefit?.discountCount || 1 : 1)) / 100;
     }
     const discountPercent = discountBase > 0 ? discountAmount * 100 / discountBase : 0;
     if (payload.expectedDiscountPercent !== undefined && Number(payload.expectedDiscountPercent) !== discountPercent) {
