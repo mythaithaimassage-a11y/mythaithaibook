@@ -57,6 +57,7 @@ import BookingActivityFeed from './BookingActivityFeed';
 import CustomerCommunications from './CustomerCommunications';
 import ReviewCustomers from './ReviewCustomers';
 import { calendarEventRange, calendarEventStyle } from '../lib/calendar-layout.js';
+import { getAssignedTherapistNames, summarizeTherapistHours } from '../lib/therapist-hours.js';
 
 const MOCK_BRANCHES = [
   { id: 1, name: "Mississauga Central", address: "4310 Sherwoodtowne Blvd", city: "Mississauga, ON", phone: "+1 437 848 4436" }
@@ -204,22 +205,6 @@ function BusinessPhoto({ businessName, photoUrl, className }) {
 function getTherapistCalendarColor(therapistName, therapists) {
   const index = therapists.findIndex((therapist) => therapist.name === therapistName);
   return THERAPIST_CALENDAR_COLORS[(index < 0 ? 0 : index) % THERAPIST_CALENDAR_COLORS.length];
-}
-
-function getAssignedTherapistNames(value, therapists) {
-  let remaining = String(value || '').trim();
-  const names = [...new Set(therapists.map((therapist) => String(therapist.name || '').trim()).filter(Boolean))]
-    .sort((left, right) => right.length - left.length);
-  const assigned = [];
-  while (remaining) {
-    const exactName = names.find((name) => name === remaining);
-    if (exactName) return [...assigned, exactName];
-    const match = names.find((name) => remaining.startsWith(`${name}, `));
-    if (!match) return [...assigned, ...remaining.split(',').map((name) => name.trim()).filter(Boolean)];
-    assigned.push(match);
-    remaining = remaining.slice(match.length + 2).trim();
-  }
-  return assigned;
 }
 
 const TRANSLATIONS = {
@@ -6580,16 +6565,7 @@ function AdminPortal({
   const downloadTherapistHoursPdf = async () => {
     const [{ default: jsPDF }, { default: autoTable }] = await Promise.all([import('jspdf'), import('jspdf-autotable')]);
     const rows = getDailyReportRows();
-    const byTherapist = new Map();
-    rows.forEach((booking) => {
-      const name = booking.therapistName || 'Unassigned';
-      if (!byTherapist.has(name)) byTherapist.set(name, { name, minutes: 0, count: 0, branches: new Set() });
-      const entry = byTherapist.get(name);
-      entry.minutes += Number(booking.durationMinutes) || 0;
-      entry.count += 1;
-      if (booking.branchName) entry.branches.add(booking.branchName);
-    });
-    const data = [...byTherapist.values()].sort((a, b) => b.minutes - a.minutes);
+    const data = summarizeTherapistHours(rows, therapists).sort((a, b) => b.minutes - a.minutes);
     const doc = new jsPDF();
     const title = businessProfile?.businessName || 'MY THAI THAI';
     doc.setFontSize(16);
@@ -6645,14 +6621,8 @@ function AdminPortal({
       doc.text(branchName, 14, cursorY);
       cursorY += 4;
       const byTherapist = new Map();
-      list.forEach((booking) => {
-        if (booking.status === 'Cancelled') return;
-        const name = booking.therapistName || 'Unassigned';
-        if (!byTherapist.has(name)) byTherapist.set(name, { name, minutes: 0, count: 0 });
-        const entry = byTherapist.get(name);
-        entry.minutes += Number(booking.durationMinutes) || 0;
-        entry.count += 1;
-      });
+      summarizeTherapistHours(list.filter((booking) => booking.status !== 'Cancelled'), therapists)
+        .forEach((entry) => byTherapist.set(entry.name, entry));
       autoTable(doc, {
         startY: cursorY,
         margin: { left: 14, right: 14 },
