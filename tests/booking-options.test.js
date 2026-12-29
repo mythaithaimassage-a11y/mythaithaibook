@@ -17,46 +17,46 @@ test('prepaid session packages are excluded without removing single-visit couple
   ]), ['All', 'Couple']);
 });
 
-test('appointments start at 10 AM with every quarter-hour through 7 PM', () => {
-  assert.equal(AVAILABLE_TIMES.length, 37);
-  assert.equal(AVAILABLE_TIMES[0], '10:00 AM');
-  assert.equal(AVAILABLE_TIMES.at(-1), '07:00 PM');
-  assert.equal(new Set(AVAILABLE_TIMES).size, 37);
+test('appointments start at 8:30 AM with every quarter-hour through 9 PM', () => {
+  assert.equal(AVAILABLE_TIMES.length, 51);
+  assert.equal(AVAILABLE_TIMES[0], '08:30 AM');
+  assert.equal(AVAILABLE_TIMES.at(-1), '09:00 PM');
+  assert.equal(new Set(AVAILABLE_TIMES).size, 51);
   for (const time of AVAILABLE_TIMES) assert.doesNotThrow(() => validateAppointmentTime(time));
-  for (const time of ['09:30 AM', '09:45 AM', '07:15 PM', '10:05 AM', '13:00 PM', '']) {
-    assert.throws(() => validateAppointmentTime(time), /10:00 AM/);
+  for (const time of ['08:15 AM', '09:45 PM', '09:15 PM', '08:35 AM', '13:00 PM', '']) {
+    assert.throws(() => validateAppointmentTime(time), /08:30 AM/);
   }
   assert.equal(BOOKING_DEPOSIT_AMOUNT, 10);
 });
 
-test('all seven weekdays default to 10 AM to 8 PM with a one-hour last-start cutoff', () => {
+test('all seven weekdays default to 8:30 AM to 9 PM with a one-hour last-start cutoff', () => {
   const defaults = defaultBusinessHours();
   assert.equal(Object.keys(defaults).length, 7);
   for (let day = 12; day <= 18; day++) {
     const date = `2026-10-${day}`;
-    assert.deepEqual(businessHoursForDate({}, date), { open: '10:00', close: '20:00', closed: false });
-    assert.deepEqual(branchAppointmentTimes({}, date, 60), AVAILABLE_TIMES);
-    assert.equal(branchAppointmentTimes({}, date, 30).at(-1), '07:00 PM');
-    assert.equal(branchAppointmentTimes({}, date, 90).at(-1), '06:30 PM');
-    assert.equal(branchAppointmentTimes({}, date, 120).at(-1), '06:00 PM');
-    validateAppointmentTime('07:00 PM', {}, date, 60);
-    assert.throws(() => validateAppointmentTime('07:15 PM', {}, date, 30), /one hour before closing/);
-    assert.throws(() => validateAppointmentTime('07:00 PM', {}, date, 90), /finish by closing/);
-    assert.throws(() => validateAppointmentTime('09:45 AM', {}, date, 60), /business hours/);
+    assert.deepEqual(businessHoursForDate({}, date), { open: '08:30', close: '21:00', closed: false });
+    assert.equal(branchAppointmentTimes({}, date, 60).at(-1), '08:00 PM');
+    assert.equal(branchAppointmentTimes({}, date, 30).at(-1), '08:00 PM');
+    assert.equal(branchAppointmentTimes({}, date, 90).at(-1), '07:30 PM');
+    assert.equal(branchAppointmentTimes({}, date, 120).at(-1), '07:00 PM');
+    validateAppointmentTime('08:00 PM', {}, date, 60);
+    assert.throws(() => validateAppointmentTime('08:15 PM', {}, date, 60), /one hour before closing/);
+    assert.throws(() => validateAppointmentTime('08:00 PM', {}, date, 90), /finish by closing/);
+    assert.throws(() => validateAppointmentTime('08:15 AM', {}, date, 60), /business hours/);
   }
   defaults.mon.open = '08:00';
-  assert.equal(defaultBusinessHours().mon.open, '10:00');
+  assert.equal(defaultBusinessHours().mon.open, '08:30');
 });
 
-test('dashboard times cover the full day without public hours or closing cutoffs', () => {
+test('dashboard times cover 8:30 AM through 9 PM without public hours or closing cutoffs', () => {
   const times = dashboardAppointmentTimes();
-  assert.equal(times.length, 93);
-  assert.equal(times[0], '12:00 AM');
-  assert.equal(times.at(-1), '11:00 PM');
-  assert.ok(times.includes('06:15 AM'));
-  assert.ok(times.includes('09:45 PM'));
-  assert.equal(dashboardAppointmentTimes(90).at(-1), '10:30 PM');
-  assert.equal(dashboardAppointmentTimes(30).at(-1), '11:30 PM');
+  assert.equal(times.length, 51);
+  assert.equal(times[0], '08:30 AM');
+  assert.equal(times.at(-1), '09:00 PM');
+  assert.ok(times.includes('06:15 PM'));
+  assert.ok(times.includes('09:00 PM'));
+  assert.equal(dashboardAppointmentTimes(90).at(-1), '09:00 PM');
+  assert.equal(dashboardAppointmentTimes(30).at(-1), '09:00 PM');
   for (const time of times) validateDashboardAppointmentTime(time);
   for (const time of ['11:15 PM', '10:01 AM', '24:00', '']) {
     assert.throws(() => validateDashboardAppointmentTime(time), { statusCode: 400 });
@@ -72,14 +72,14 @@ test('per-branch weekly hours allow earlier/later slots, closed days and non-hou
   businessHours.tue.closed = true;
   const branch = { businessHours };
   const monday = branchAppointmentTimes(branch, '2026-10-12', 60);
-  assert.equal(monday[0], '08:15 AM');
-  assert.equal(monday.at(-1), '09:30 PM');
-  assert.equal(monday.length, 54);
-  validateAppointmentTime('08:15 AM', branch, '2026-10-12', 60);
-  validateAppointmentTime('09:30 PM', branch, '2026-10-12', 60);
+  assert.equal(monday[0], '08:30 AM');
+  assert.equal(monday.at(-1), '08:00 PM');
+  assert.equal(monday.length, 47);
+  validateAppointmentTime('08:30 AM', branch, '2026-10-12', 60);
+  validateAppointmentTime('08:00 PM', branch, '2026-10-12', 60);
   assert.deepEqual(branchAppointmentTimes(branch, '2026-10-13', 60), []);
   assert.throws(() => validateAppointmentTime('10:00 AM', branch, '2026-10-13', 60), /business hours/);
-  assert.equal(branchAppointmentTimes({}, '2026-10-12', 60)[0], '10:00 AM', 'Other branches retain defaults');
+  assert.equal(branchAppointmentTimes({}, '2026-10-12', 60)[0], '08:30 AM', 'Other branches retain defaults');
   businessHours.mon.close = '08:45';
   assert.deepEqual(branchAppointmentTimes(branch, '2026-10-12', 30), [], 'A day shorter than one hour has no bookable starts');
 });
