@@ -148,6 +148,108 @@ const DEFAULT_BUSINESS_PROFILE = {
   ]),
 };
 
+async function loadBusinessReportLogo(photoUrl) {
+  if (!photoUrl) return '';
+  return new Promise((resolve) => {
+    const image = new Image();
+    image.crossOrigin = 'anonymous';
+    image.onload = () => {
+      try {
+        const side = Math.min(image.naturalWidth, image.naturalHeight);
+        const canvas = document.createElement('canvas');
+        canvas.width = 320;
+        canvas.height = 320;
+        const context = canvas.getContext('2d');
+        if (!context) {
+          console.warn('Unable to create a canvas for the business report logo.');
+          resolve('');
+          return;
+        }
+        context.drawImage(
+          image,
+          (image.naturalWidth - side) / 2,
+          (image.naturalHeight - side) / 2,
+          side,
+          side,
+          0,
+          0,
+          canvas.width,
+          canvas.height,
+        );
+        resolve(canvas.toDataURL('image/png'));
+      } catch (error) {
+        console.warn('Unable to embed the business logo in the PDF; using business initials instead.', error);
+        resolve('');
+      }
+    };
+    image.onerror = () => {
+      console.warn('Unable to load the business logo for the PDF; using business initials instead.');
+      resolve('');
+    };
+    image.src = photoUrl;
+  });
+}
+
+async function addBusinessReportHeader(doc, profile, reportTitle, dateDetails) {
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const margin = 14;
+  const logoSize = 24;
+  const detailsX = margin + logoSize + 6;
+  const detailsWidth = pageWidth - detailsX - margin;
+  const businessName = profile?.businessName?.trim() || 'MY THAI THAI';
+  const logo = await loadBusinessReportLogo(profile?.photoUrl);
+
+  doc.setFillColor(7, 61, 50);
+  doc.roundedRect(margin, 12, logoSize, logoSize, 3, 3, 'F');
+  if (logo) {
+    doc.addImage(logo, 'PNG', margin, 12, logoSize, logoSize);
+  } else {
+    const initials = businessName.split(/\s+/).filter(Boolean).slice(0, 2).map((word) => word[0]).join('').toUpperCase() || 'MT';
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(12);
+    doc.setTextColor(255);
+    doc.text(initials, margin + logoSize / 2, 27, { align: 'center' });
+  }
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(15);
+  doc.setTextColor(15, 23, 42);
+  const nameLines = doc.splitTextToSize(businessName, detailsWidth);
+  let textY = 16;
+  doc.text(nameLines, detailsX, textY);
+  textY += nameLines.length * 5.5;
+
+  const contactLines = [
+    profile?.legalName,
+    profile?.tagline,
+    [profile?.phone, profile?.email].filter(Boolean).join(' · '),
+    [profile?.website, profile?.address].filter(Boolean).join(' · '),
+    profile?.taxRegistrationNumber ? `GST/HST No. ${profile.taxRegistrationNumber}` : '',
+  ].filter(Boolean);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(71, 85, 105);
+  contactLines.forEach((line) => {
+    const wrappedLines = doc.splitTextToSize(line, detailsWidth);
+    doc.text(wrappedLines, detailsX, textY);
+    textY += wrappedLines.length * 3.7;
+  });
+
+  const dividerY = Math.max(40, textY + 2);
+  doc.setDrawColor(203, 213, 225);
+  doc.line(margin, dividerY, pageWidth - margin, dividerY);
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(13);
+  doc.setTextColor(7, 61, 50);
+  doc.text(reportTitle, margin, dividerY + 8);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(9);
+  doc.setTextColor(71, 85, 105);
+  doc.text(dateDetails, margin, dividerY + 14);
+  doc.text(`Generated: ${new Date().toLocaleString('en-CA')}`, margin, dividerY + 19);
+  return dividerY + 26;
+}
+
 function useBusinessBranding() {
   const [businessName, setBusinessName] = useState(DEFAULT_BUSINESS_PROFILE.businessName);
   const [photoUrl, setPhotoUrl] = useState('');
@@ -6567,15 +6669,14 @@ function AdminPortal({
     const rows = getDailyReportRows();
     const data = summarizeTherapistHours(rows, therapists).sort((a, b) => b.minutes - a.minutes);
     const doc = new jsPDF();
-    const title = businessProfile?.businessName || 'MY THAI THAI';
-    doc.setFontSize(16);
-    doc.text(`${title} - Daily Therapist Hours Report`, 14, 18);
-    doc.setFontSize(10);
-    doc.setTextColor(90);
-    doc.text(`Date: ${dailyReportDate}${getDailyReportBranchName() ? ` · ${getDailyReportBranchName()}` : ' · All branches'}`, 14, 25);
-    doc.text(`Generated: ${new Date().toLocaleString('en-CA')}`, 14, 30);
+    const tableStartY = await addBusinessReportHeader(
+      doc,
+      businessProfile,
+      'Daily Therapist Hours Report',
+      `Date: ${dailyReportDate} · Branch: ${getDailyReportBranchName() || 'All branches'}`,
+    );
     autoTable(doc, {
-      startY: 36,
+      startY: tableStartY,
       head: [['Therapist', 'Branch(es)', 'Appointments', 'Hours served']],
       body: data.map((entry) => [entry.name, [...entry.branches].join(', ') || '—', String(entry.count), (entry.minutes / 60).toFixed(2)]),
       foot: [['Total', '', String(data.reduce((sum, entry) => sum + entry.count, 0)), (data.reduce((sum, entry) => sum + entry.minutes, 0) / 60).toFixed(2)]],
@@ -6586,7 +6687,7 @@ function AdminPortal({
     if (data.length === 0) {
       doc.setFontSize(11);
       doc.setTextColor(120);
-      doc.text('No appointments recorded for this date.', 14, 44);
+      doc.text('No appointments recorded for this date.', 14, tableStartY + 8);
     }
     doc.save(`therapist-hours-${dailyReportDate}.pdf`);
   };
@@ -6601,14 +6702,12 @@ function AdminPortal({
       byBranch.get(branch).push(booking);
     });
     const doc = new jsPDF();
-    const title = businessProfile?.businessName || 'MY THAI THAI';
-    doc.setFontSize(16);
-    doc.text(`${title} - Branch Audit Report`, 14, 18);
-    doc.setFontSize(10);
-    doc.setTextColor(90);
-    doc.text(`Date: ${dailyReportDate}`, 14, 25);
-    doc.text(`Generated: ${new Date().toLocaleString('en-CA')}`, 14, 30);
-    let cursorY = 38;
+    let cursorY = await addBusinessReportHeader(
+      doc,
+      businessProfile,
+      'Branch Audit Report',
+      `Date: ${dailyReportDate} · All branches`,
+    );
     if (byBranch.size === 0) {
       doc.setFontSize(11);
       doc.setTextColor(120);
