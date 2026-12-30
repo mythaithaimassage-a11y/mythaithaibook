@@ -2556,13 +2556,8 @@ function GoldCardPortal({ token, branches, services, therapists, sheetsWebhookUr
   const [goldPaymentConfirmed, setGoldPaymentConfirmed] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
-  const [staffDashboard, setStaffDashboard] = useState(null);
-  const [staffRewardsError, setStaffRewardsError] = useState('');
-  const [isLoadingStaffRewards, setIsLoadingStaffRewards] = useState(false);
-  const [staffRewardsRefresh, setStaffRewardsRefresh] = useState(0);
   const [isBookingAgain, setIsBookingAgain] = useState(false);
   const [bookingPrefill, setBookingPrefill] = useState(null);
-  const [awardingBookingId, setAwardingBookingId] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
@@ -2629,12 +2624,7 @@ function GoldCardPortal({ token, branches, services, therapists, sheetsWebhookUr
   const member = cardData?.member;
   const membership = cardData?.membership;
   const staffAccess = cardData?.access === 'staff';
-  const canManageRewards = cardData?.canManageRewards === true;
-  const memberEmail = member?.email || '';
-  const memberId = member?.memberId || cardData?.memberId || '';
-  const eligibleVisits = (staffDashboard?.eligibleBookings || []).filter((item) =>
-    item.memberId ? item.memberId === memberId : item.email === memberEmail,
-  );
+  const periodVisits = cardData?.periodVisits || [];
 
   useEffect(() => {
     if (!bookingPrefill) return undefined;
@@ -2649,52 +2639,6 @@ function GoldCardPortal({ token, branches, services, therapists, sheetsWebhookUr
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, [bookingPrefill]);
-
-  useEffect(() => {
-    if (!canManageRewards || card?.status !== 'active' || !memberEmail) {
-      setStaffDashboard(null);
-      setStaffRewardsError('');
-      return undefined;
-    }
-    let active = true;
-    setIsLoadingStaffRewards(true);
-    setStaffRewardsError('');
-    fetch('/api/booking?view=loyalty-dashboard', { cache: 'no-store' })
-      .then(async (response) => {
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.message || `Server returned status ${response.status}`);
-        if (active) setStaffDashboard(data);
-      })
-      .catch((requestError) => {
-        if (active) setStaffRewardsError(requestError.message || 'Unable to load member rewards actions.');
-      })
-      .finally(() => { if (active) setIsLoadingStaffRewards(false); });
-    return () => { active = false; };
-  }, [canManageRewards, card?.status, memberEmail, staffRewardsRefresh]);
-
-  const awardVisit = async (booking) => {
-    setAwardingBookingId(booking.id);
-    setError('');
-    setStaffRewardsError('');
-    try {
-      const response = await fetch('/api/booking?view=loyalty-award', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ bookingId: booking.id, memberId: booking.memberId || memberId }),
-      });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.message || 'Unable to record this visit.');
-      setNotice(result.points
-        ? `${result.points.toLocaleString()} points awarded for ${booking.serviceName}.`
-        : 'Visit recorded; no Standard points were due.');
-      setCardData(await loadCard());
-      setStaffRewardsRefresh((current) => current + 1);
-    } catch (requestError) {
-      setError(requestError.message || 'Unable to record this visit.');
-    } finally {
-      setAwardingBookingId('');
-    }
-  };
 
   return (
     <main className="min-h-screen bg-slate-50 px-4 py-8 text-slate-900 sm:py-12">
@@ -2739,7 +2683,7 @@ function GoldCardPortal({ token, branches, services, therapists, sheetsWebhookUr
               </div>
               <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4">
                 <p className="font-semibold text-amber-950">{membership?.active ? `Gold active · ${membership.discountPercent}% off` : 'Gold benefits are inactive'}</p>
-                {membership?.paidThrough && <p className="mt-1 text-sm text-amber-900">Paid through {membership.paidThrough}</p>}
+                {membership?.paidThrough && <p className="mt-1 text-sm text-amber-900">Membership period: {membership.paidFrom || '—'} to {membership.paidThrough}</p>}
               </div>
               {!staffAccess && <p className="text-center text-xs text-slate-500">No physical card with you? Staff can find your membership using the email you enrolled with.</p>}
               {staffAccess && member && (
@@ -2748,29 +2692,28 @@ function GoldCardPortal({ token, branches, services, therapists, sheetsWebhookUr
                   <p className="mt-1 text-slate-600">{member.email}{member.phone ? ` · ${member.phone}` : ''}</p>
                 </div>
               )}
-              {canManageRewards && member && (
-                <>
-                  {staffRewardsError && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">{staffRewardsError}</p>}
-                  <section className="rounded-2xl border border-emerald-200 bg-emerald-50/60 p-4">
-                    <h2 className="text-sm font-bold text-emerald-950">Confirm completed visits</h2>
-                    <p className="mt-1 text-xs text-emerald-900">Paid, completed visits earn points by session length. The booking is checked before points are added.</p>
-                    {isLoadingStaffRewards ? <p role="status" className="mt-3 text-xs text-slate-500">Loading eligible visits…</p> : eligibleVisits.length ? (
-                      <ul className="mt-3 space-y-2">
-                        {eligibleVisits.map((visit) => (
-                          <li key={visit.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-100 bg-white p-3">
-                            <div className="min-w-0">
-                              <p className="truncate text-xs font-semibold text-slate-800">{visit.serviceName}</p>
-                              <p className="mt-0.5 text-[11px] text-slate-500">{visit.date} · {visit.points.toLocaleString()} points</p>
-                            </div>
-                            <button type="button" disabled={Boolean(awardingBookingId)} onClick={() => awardVisit(visit)} className="min-h-10 rounded-lg bg-emerald-800 px-3 py-2 text-xs font-bold text-white disabled:opacity-50">
-                              {awardingBookingId === visit.id ? 'Saving…' : visit.points ? 'Add points' : 'Record visit'}
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
-                    ) : <p className="mt-3 text-xs text-slate-500">No completed paid visits are ready to confirm.</p>}
-                  </section>
-                </>
+              {staffAccess && member && (
+                <section className="rounded-2xl border border-emerald-200 bg-emerald-50/60 p-4">
+                  <h2 className="text-sm font-bold text-emerald-950">Appointments this membership period</h2>
+                  <p className="mt-1 text-xs text-emerald-900">{periodVisits.length} appointments · {periodVisits.reduce((sum, visit) => sum + visit.points, 0).toLocaleString()} points</p>
+                  {periodVisits.length ? (
+                    <ul className="mt-3 max-h-96 space-y-2 overflow-y-auto">
+                      {periodVisits.map((visit) => (
+                        <li key={visit.id} className="flex items-start justify-between gap-3 rounded-xl border border-emerald-100 bg-white p-3">
+                          <div className="min-w-0">
+                            <p className="text-sm font-bold text-slate-900">{visit.date} · {visit.time}</p>
+                            <p className="mt-0.5 text-sm text-slate-800">{visit.service}</p>
+                            <p className="mt-0.5 text-xs text-slate-500">{[visit.therapist, visit.branch, visit.status].filter(Boolean).join(' · ')}</p>
+                          </div>
+                          <div className="shrink-0 text-right text-xs font-bold">
+                            {visit.points !== 0 && <p className={visit.points > 0 ? 'text-emerald-800' : 'text-rose-700'}>{visit.points > 0 ? '+' : ''}{visit.points.toLocaleString()} pts</p>}
+                            {visit.hotStone && <p className="mt-1 text-amber-800">Free Hot Stone</p>}
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : <p className="mt-3 text-xs text-slate-500">No appointments in this membership period.</p>}
+                </section>
               )}
               {staffAccess && card?.status === 'lost' && member && (
                 <div className="rounded-2xl border border-slate-200 p-4 text-sm">
@@ -9833,7 +9776,7 @@ function AdminPortal({
                   <div><p className="text-xs text-slate-500">{member.membershipType === 'platinum' ? tr("Shared hours") : tr("Lifetime earned")}</p><p className="mt-1 font-semibold text-slate-900">{member.membershipType === 'platinum' ? `${member.prepaidHoursBalance.toFixed(2)} ${tr("hrs shared")}` : `${member.lifetimePoints.toLocaleString(locale)} ${tr("pts")}`}</p></div>
                 </div>
                 {member.membershipType === 'platinum' && <p className="text-xs text-slate-600"><strong className={member.membershipActive ? 'text-emerald-700' : 'text-amber-700'}>{member.membershipActive ? tr("{value0}% off active", { value0: member.membershipDiscountPercent }) : tr("Top-up required")}</strong>{member.isPrimaryContact && <> · {tr("Primary contact")}</>}{member.companyContactEmail && <span className="mt-1 block break-all">{tr("Contact:")} {member.companyContactEmail}</span>}</p>}
-                {['gold', 'silver'].includes(member.membershipType) && <div className="text-xs text-slate-600"><p><strong className={member.membershipActive ? 'text-emerald-700' : 'text-amber-700'}>{member.membershipActive ? tr("{value0}% off active", { value0: member.membershipDiscountPercent }) : member.membershipType === 'gold' && !member.paidThrough ? tr("Gold request pending") : tr("Payment required")}</strong></p><p className="mt-1">{tr("Active:")} {member.paidFrom || tr("start not set")} – {member.paidThrough || tr("end not set")}{member.membershipType === 'gold' ? tr(" · Hot Stone add-on {value0} this month", { value0: member.freeHotStoneAvailable ? 'available' : 'used' }) : ''}</p>{member.membershipType === 'gold' && <div className="mt-1 space-y-1">{(member.goldCards?.length ? member.goldCards : member.goldCardUrl ? [{ cardId: member.goldCardId, status: member.goldCardStatus, url: member.goldCardUrl }] : []).length ? (member.goldCards?.length ? member.goldCards : [{ cardId: member.goldCardId, status: member.goldCardStatus, url: member.goldCardUrl }]).map((card) => <p key={card.cardId}>{tr("Card ID: {value0}", { value0: card.cardId })}{card.status && <> · {tr("Card {value0}", { value0: card.status })}</>}{card.url && <> · <a href={card.url} target="_blank" rel="noreferrer" className="font-semibold text-indigo-700 underline">{tr("Open Gold card")}</a></>}</p>) : <p>{tr("No Gold card linked.")}</p>}</div>}</div>}
+                {['gold', 'silver'].includes(member.membershipType) && <div className="text-xs text-slate-600"><p><strong className={member.membershipActive ? 'text-emerald-700' : 'text-amber-700'}>{member.membershipActive ? tr("{value0}% off active", { value0: member.membershipDiscountPercent }) : member.membershipType === 'gold' && !member.paidThrough ? tr("Gold request pending") : tr("Payment required")}</strong></p><p className="mt-1">{tr("Active:")} {member.paidFrom || tr("start not set")} – {member.paidThrough || tr("end not set")}{member.membershipType === 'gold' ? tr(" · Hot Stone add-on {value0} this month", { value0: member.freeHotStoneAvailable ? 'available' : 'used' }) : ''}</p>{member.membershipType === 'gold' && <div className="mt-1 space-y-1">{(member.goldCards?.length ? member.goldCards : member.goldCardUrl ? [{ cardId: member.goldCardId, status: member.goldCardStatus, url: member.goldCardUrl }] : []).length ? (member.goldCards?.length ? member.goldCards : [{ cardId: member.goldCardId, status: member.goldCardStatus, url: member.goldCardUrl }]).map((card) => <p key={card.cardId}>{tr("Card ID: {value0}", { value0: card.cardId })}{card.status && <> · {tr("Card {value0}", { value0: card.status })}</>}{card.url && <a href={card.url} target="_blank" rel="noreferrer" className="mt-2 flex min-h-11 items-center justify-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2 text-sm font-bold text-amber-900 hover:bg-amber-100"><CreditCard className="h-5 w-5" aria-hidden="true" />{tr("Open Gold card")}<ExternalLink className="h-4 w-4" aria-hidden="true" /></a>}</p>) : <p>{tr("No Gold card linked.")}</p>}</div>}</div>}
                 {member.membershipType === 'platinum' && <details className="text-xs text-slate-600"><summary className="cursor-pointer font-semibold text-slate-700">{tr("More details")}</summary><p className="mt-2">{tr("Lifetime earned")}: {member.lifetimePoints.toLocaleString(locale)} {tr("pts")}</p><p className="mt-1">{tr("Hot Stone add-on discount ($)")}: ${Number(loyaltySettings.membershipPlans.platinum.hotStoneDiscount).toFixed(2)}</p></details>}
                 <div className="grid gap-2 sm:grid-cols-2">
                   <button type="button" disabled={!loyaltySettings.enabled || member.pointsBalance < loyaltySettings.redemptionPoints || !member.receiptCandidates?.length} onClick={() => action(() => { setSelectedLoyaltyMember(member); setLoyaltyRedeemPoints(String(loyaltySettings.redemptionPoints)); setLoyaltyRedeemBookingId(member.receiptCandidates?.[0]?.bookingId || ''); })} className={button}><Award className="h-4 w-4" />{tr("Redeem points")}</button>

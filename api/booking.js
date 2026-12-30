@@ -8074,9 +8074,32 @@ export default async function handler(req, res) {
       const membership = {
         membershipType,
         active: membershipActive,
+        paidFrom: member[11] || '',
         paidThrough: member[7] || '',
         discountPercent: membershipActive ? Number(settings.membershipPlans[membershipType]?.discountPercent) || 0 : 0,
       };
+      let periodVisits = [];
+      if (staffAccess && membership.paidFrom && membership.paidThrough) {
+        const [bookingsResult, allowedBranches] = await Promise.all([
+          bqFetchBookingRows(getBigQueryClient()), getDashboardBranchNames(sheets, dashboardSession),
+        ]);
+        periodVisits = (bookingsResult.data.values || []).slice(1)
+          .filter((row) => normalizeLoyaltyEmail(row[3]) === email &&
+            String(row[7]) >= membership.paidFrom && String(row[7]) <= membership.paidThrough &&
+            loyaltyGoldMembersForCustomer(allMembers, email, row[1])
+              .some((candidate) => loyaltyMemberId(candidate) === loyaltyMemberId(member)) &&
+            (!allowedBranches || allowedBranches.has(String(row[4] || '').trim().toLowerCase())))
+          .map((row) => {
+            const entries = transactions.filter((entry) => String(entry[2] || '') === String(row[0]));
+            return {
+              id: row[0], date: row[7] || '', time: row[8] || '', service: row[5] || '', therapist: row[6] || '',
+              branch: row[4] || '', status: row[24] || '',
+              points: entries.reduce((sum, entry) => sum + (Number(entry[4]) || 0), 0),
+              hotStone: entries.some((entry) => entry[3] === 'HOTSTONE'),
+            };
+          })
+          .sort((a, b) => String(b.date).localeCompare(String(a.date)));
+      }
       return res.status(200).json({
         access: staffAccess ? 'staff' : 'public',
         card: { cardId: card[0], status },
@@ -8091,6 +8114,7 @@ export default async function handler(req, res) {
         },
         membership,
         ...(staffAccess ? { member: { memberId: loyaltyMemberId(member), name: member[1] || '', email, phone: member[2] || '' } } : {}),
+        periodVisits,
       });
     }
 
