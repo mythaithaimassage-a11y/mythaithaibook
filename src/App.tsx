@@ -5213,6 +5213,8 @@ function AdminPortal({
   const [issuedReceipt, setIssuedReceipt] = useState(null);
   const [isIssuingReceipt, setIsIssuingReceipt] = useState(false);
   const [isMarkingPaid, setIsMarkingPaid] = useState(false);
+  const [pointsPopup, setPointsPopup] = useState(null);
+  const autoAwardingRef = useRef(new Set());
   const [isLinkingEvent, setIsLinkingEvent] = useState(false);
   const [linkEventForm, setLinkEventForm] = useState(null);
   const [receiptError, setReceiptError] = useState('');
@@ -6828,11 +6830,48 @@ function AdminPortal({
         ? { ...item, paidAmount: data.booking.paidAmount }
         : item));
       setReceiptNotice(data.alreadyPaid ? message("This appointment was already marked as paid.") : message("Payment of ${value0} recorded. You can now issue the receipt.", { value0: Number(data.booking.paidAmount).toFixed(2) }));
+      if (booking.checkedInAt) void autoAwardPoints({ ...booking, paidAmount: data.booking.paidAmount });
       await loadCalendar();
     } catch (error) {
       setReceiptError(error.message || 'Unable to record payment');
     } finally {
       setIsMarkingPaid(false);
+    }
+  };
+
+  const autoAwardPoints = async (booking) => {
+    const total = Number(booking.total) || 0;
+    if (!booking.checkedInAt || total <= 0 || (Number(booking.paidAmount) || 0) + 0.005 < total) return;
+    if (autoAwardingRef.current.has(booking.id)) return;
+    autoAwardingRef.current.add(booking.id);
+    const award = async (memberId) => {
+      const response = await fetch('/api/booking?view=loyalty-award', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bookingId: booking.id, memberId, auto: true }),
+      });
+      return { ok: response.ok, data: await response.json() };
+    };
+    try {
+      const first = await award();
+      const results = first.data.code === 'CHOOSE_MEMBER' ? [] : [first];
+      if (first.data.code === 'CHOOSE_MEMBER') {
+        for (const memberId of first.data.memberIds) results.push(await award(memberId));
+      }
+      const failed = results.find((result) => !result.ok && result.data.code !== 'NOT_APPLICABLE');
+      const awarded = results.filter((result) => result.ok && !result.data.alreadyAwarded);
+      if (failed) throw new Error(failed.data.message);
+      if (!awarded.length) return;
+      setPointsPopup({
+        customerName: booking.customerName,
+        serviceName: booking.serviceName,
+        points: awarded.reduce((sum, result) => sum + (result.data.points || 0), 0),
+        hoursUsed: awarded.reduce((sum, result) => sum + (result.data.hoursUsed || 0), 0),
+      });
+    } catch (error) {
+      setPointsPopup({ customerName: booking.customerName, error: error.message || 'Unable to award loyalty points.' });
+    } finally {
+      autoAwardingRef.current.delete(booking.id);
     }
   };
 
@@ -10734,6 +10773,21 @@ function AdminPortal({
         </div>
       )}
 
+      {pointsPopup && createPortal(
+        <div className="fixed inset-0 z-[110] flex items-center justify-center bg-slate-950/60 p-4">
+          <div role="alertdialog" aria-modal="true" aria-labelledby="points-popup-title" className="w-full max-w-sm rounded-2xl bg-white p-6 text-center shadow-2xl">
+            <h2 id="points-popup-title" className={`text-lg font-extrabold ${pointsPopup.error ? 'text-rose-800' : 'text-emerald-950'}`}>{tr(pointsPopup.error ? "Points were not added" : pointsPopup.points ? "Loyalty points added" : "Visit recorded")}</h2>
+            {pointsPopup.points > 0 && <p className="mt-3 text-4xl font-extrabold tabular-nums text-emerald-800">+{pointsPopup.points.toLocaleString(locale)}</p>}
+            {pointsPopup.hoursUsed > 0 && <p className="mt-2 text-sm font-semibold text-slate-700">{tr("Prepaid hours used")}: {pointsPopup.hoursUsed}</p>}
+            {pointsPopup.error && <p className="mt-3 text-sm text-slate-700">{tr(pointsPopup.error)}</p>}
+            <p className="mt-3 text-sm font-semibold text-slate-900">{pointsPopup.customerName}</p>
+            {pointsPopup.serviceName && <p className="text-xs text-slate-500">{tr(pointsPopup.serviceName)}</p>}
+            <button type="button" autoFocus onClick={() => setPointsPopup(null)} className="mt-5 min-h-11 w-full rounded-xl bg-emerald-900 px-4 py-2 text-sm font-bold text-white hover:bg-emerald-800">{tr("OK")}</button>
+          </div>
+        </div>,
+        document.body,
+      )}
+
       {selectedCalendarEvent && createPortal(
         <div className="fixed inset-0 z-[70] flex items-center justify-center overflow-y-auto bg-slate-950/55 p-4 backdrop-blur-sm" onClick={(event) => { if (event.target === event.currentTarget) setSelectedCalendarEvent(null); }}>
           <section role="dialog" aria-modal="true" aria-labelledby="appointment-receipt-title" className="appointment-details-dialog my-auto w-full max-w-xl rounded-2xl bg-white shadow-2xl">
@@ -11020,6 +11074,7 @@ function AdminPortal({
                       <GoldAppointment key={`gold-appointment-${booking.id}`} bookingId={booking.id} onChanged={async (updated) => {
                         setSelectedCalendarEvent((current) => current?.booking?.id === booking.id ? { ...current, booking: { ...current.booking, ...updated } } : current);
                         setBookings((current) => current.map((item) => item.id === booking.id ? { ...item, ...updated } : item));
+                        void autoAwardPoints({ ...booking, ...updated });
                         await Promise.all([loadCalendar(), loadBookingsFromBackend()]);
                       }} />
                     )}
@@ -11035,6 +11090,7 @@ function AdminPortal({
                           setSelectedCalendarEvent((current) => current ? { ...current, booking: { ...current.booking, ...checkIn } } : current);
                           setIssuedReceipt((current) => current ? { ...current, booking: { ...current.booking, ...checkIn } } : current);
                           setBookings((current) => current.map((item) => item.id === booking.id ? { ...item, ...checkIn } : item));
+                          void autoAwardPoints({ ...booking, ...checkIn });
                           await Promise.all([loadCalendar(), loadBookingsFromBackend()]);
                         }}
                       />

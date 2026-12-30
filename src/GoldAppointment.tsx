@@ -26,7 +26,7 @@ export default function GoldAppointment({ bookingId, onChanged }: {
   bookingId: string;
   onChanged: (booking: Booking) => Promise<void>;
 }) {
-  const { translate: tr } = useTranslation();
+  const { translate: tr, locale } = useTranslation();
   const [scanning, setScanning] = useState(false);
   const [token, setToken] = useState('');
   const [details, setDetails] = useState<Details | null>(null);
@@ -154,6 +154,11 @@ export default function GoldAppointment({ bookingId, onChanged }: {
   const lastVisit = details?.visits.find((visit) => visit.id !== bookingId && (visit.checkedInAt || visit.status === 'Completed'));
   const refundDue = details ? Math.max(0, Math.round(((details.booking.paidAmount || 0) - (details.booking.total || 0)) * 100) / 100) : 0;
   const balanceDue = details ? Math.max(0, Math.round(((details.booking.total || 0) - (details.booking.paidAmount || 0)) * 100) / 100) : 0;
+  const formatDate = (value: string) => {
+    const date = new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T12:00:00` : value);
+    return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString(locale, { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' });
+  };
+  const entryLabels: Record<string, string> = { EARN: 'Points earned', REDEEM: 'Points redeemed', HOTSTONE: 'Free Hot Stone', USE: 'Prepaid hours used' };
   if (membershipStatus === 'loading' || membershipStatus === 'other') return null;
   if (membershipStatus === 'error') return (
     <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-800">
@@ -190,16 +195,48 @@ export default function GoldAppointment({ bookingId, onChanged }: {
         {!details.hotStone.alreadyRedeemed && details.member.active && Boolean(details.booking.checkedInAt) && details.hotStone.used < details.hotStone.allowance &&
           <button type="button" disabled={busy} onClick={() => void redeem()} className="rounded-lg bg-amber-800 px-3 py-2 text-xs font-bold text-white disabled:opacity-50">{tr('Confirm free Hot Stone with customer')}</button>}
         <details className="rounded-lg border border-amber-200 bg-white p-3">
-          <summary className="cursor-pointer text-xs font-bold text-stone-800">{tr('Appointment history')}</summary>
-          <ul className="mt-2 space-y-2 text-xs text-stone-700">{details.visits.map((visit) =>
-            <li key={visit.id}>{visit.date} · {visit.time} · {visit.service} · {visit.therapist || '—'} · {visit.branch || '—'} · {visit.status || '—'}<br />
-              {visit.id} · {visit.paymentOption || '—'} · {tr('Paid')}: ${visit.paidAmount.toFixed(2)} · {tr('Total')}: ${visit.total.toFixed(2)} · {tr('Membership discount')}: ${visit.membershipDiscount.toFixed(2)}{visit.receiptNumber ? ` · ${visit.receiptNumber}` : ''}
-              {visit.statusNotes && <p className="mt-1 whitespace-pre-wrap text-stone-500">{visit.statusNotes}</p>}</li>)}</ul>
+          <summary className="cursor-pointer text-sm font-bold text-stone-800">{tr('Appointment history')} ({details.visits.length})</summary>
+          <ul className="mt-3 max-h-96 space-y-2 overflow-y-auto">{details.visits.map((visit) => {
+            const paid = visit.total > 0 && visit.paidAmount + 0.005 >= visit.total;
+            return <li key={visit.id} className={`rounded-lg border p-3 ${visit.id === bookingId ? 'border-amber-400 bg-amber-50' : 'border-stone-200'}`}>
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-stone-900">{formatDate(visit.date)} · {visit.time}</p>
+                  <p className="mt-0.5 text-sm text-stone-800">{tr(visit.service)}</p>
+                  <p className="mt-0.5 text-xs text-stone-500">{visit.therapist || '—'} · {visit.branch || '—'}</p>
+                </div>
+                <div className="text-right">
+                  <p className="text-sm font-bold text-stone-900">${visit.total.toFixed(2)}</p>
+                  <span className={`mt-1 inline-block rounded-full px-2 py-0.5 text-[11px] font-semibold ${paid ? 'bg-emerald-100 text-emerald-900' : 'bg-rose-100 text-rose-800'}`}>{paid ? tr('Paid') : `${tr('Paid')}: $${visit.paidAmount.toFixed(2)}`}</span>
+                </div>
+              </div>
+              <p className="mt-2 text-xs text-stone-600">
+                {[visit.id === bookingId ? tr('Current appointment') : '', visit.status ? tr(visit.status) : '', visit.paymentOption ? tr(visit.paymentOption) : '',
+                  visit.membershipDiscount > 0 ? `${tr('Membership discount')}: $${visit.membershipDiscount.toFixed(2)}` : '',
+                  visit.receiptNumber].filter(Boolean).join(' · ')}
+              </p>
+              <details className="mt-1 text-xs text-stone-500">
+                <summary className="cursor-pointer">{tr('Booking details')}</summary>
+                <p className="mt-1 break-all">{visit.id}</p>
+                {visit.statusNotes && <p className="mt-1 whitespace-pre-wrap break-words">{visit.statusNotes}</p>}
+              </details>
+            </li>;
+          })}</ul>
         </details>
         <details className="rounded-lg border border-amber-200 bg-white p-3">
-          <summary className="cursor-pointer text-xs font-bold text-stone-800">{tr('Rewards transaction history')}</summary>
-          {details.history.length ? <ul className="mt-2 space-y-2 text-xs text-stone-700">{details.history.map((entry) =>
-            <li key={entry.id}>{entry.createdAt} · {entry.type} · {entry.description} · {entry.points} {tr('points')} · ${entry.value.toFixed(2)}{entry.bookingId ? ` · ${entry.bookingId}` : ''}{entry.receiptNumber ? ` · ${entry.receiptNumber}` : ''}</li>)}</ul>
+          <summary className="cursor-pointer text-sm font-bold text-stone-800">{tr('Rewards transaction history')} ({details.history.length})</summary>
+          {details.history.length ? <ul className="mt-3 max-h-80 space-y-2 overflow-y-auto">{details.history.map((entry) =>
+            <li key={entry.id} className="flex items-start justify-between gap-3 rounded-lg border border-stone-200 p-3">
+              <div className="min-w-0">
+                <p className="text-sm font-bold text-stone-900">{tr(entryLabels[entry.type] || entry.type)}</p>
+                <p className="mt-0.5 text-xs text-stone-700">{entry.description}</p>
+                <p className="mt-0.5 text-xs text-stone-500">{formatDate(entry.createdAt)}{entry.receiptNumber ? ` · ${entry.receiptNumber}` : ''}</p>
+              </div>
+              <div className="shrink-0 text-right">
+                {entry.points !== 0 && <p className={`text-sm font-extrabold tabular-nums ${entry.points > 0 ? 'text-emerald-800' : 'text-rose-700'}`}>{entry.points > 0 ? '+' : ''}{entry.points.toLocaleString(locale)} {tr('points')}</p>}
+                {entry.value > 0 && <p className="text-xs text-stone-600">${entry.value.toFixed(2)}</p>}
+              </div>
+            </li>)}</ul>
             : <p className="mt-2 text-xs text-stone-600">{tr('No rewards transactions recorded.')}</p>}
         </details>
       </>}

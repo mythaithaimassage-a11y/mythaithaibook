@@ -5820,7 +5820,10 @@ export default async function handler(req, res) {
         return res.status(403).json({ message: 'Request origin is not allowed' });
       }
     }
-    if (ownerOnlyRequest && dashboardSession?.role !== 'owner') {
+    // Branch staff may only trigger the automatic award that follows check-in and payment.
+    const isStaffAutoAward = view === 'loyalty-award' && req.body?.auto === true &&
+      ['branch_manager', 'branch_receptionist'].includes(dashboardSession?.role);
+    if (ownerOnlyRequest && !isStaffAutoAward && dashboardSession?.role !== 'owner') {
       return res.status(dashboardSession ? 403 : 401).json({ message: dashboardSession ? 'Owner role required' : 'Dashboard sign-in required' });
     }
     if (view === 'loyalty-member' && req.method === 'POST') {
@@ -7947,7 +7950,7 @@ export default async function handler(req, res) {
       }
       if (allLedgerEntries.some((row) =>
         normalizeLoyaltyEmail(row[1]) === email && String(row[2] || '') === bookingId &&
-        ['REDEEM', 'EARN', 'USE'].includes(row[3]))) {
+        ['REDEEM', 'USE'].includes(row[3]))) {
         return res.status(409).json({ message: 'This appointment already has loyalty activity. Reconcile it before changing its price.' });
       }
       const redeem = action === 'redeem';
@@ -8008,7 +8011,7 @@ export default async function handler(req, res) {
           ASSERT (SELECT COUNT(*) FROM ${loyaltyTableRef('LoyaltyMembers')} WHERE COALESCE(NULLIF(member_id, ''), LOWER(TRIM(email))) = @memberId AND LOWER(TRIM(email)) = @email AND LOWER(membership_type) = 'gold' AND COALESCE(paid_from, '') = @memberPaidFrom AND COALESCE(paid_through, '') = @memberPaidThrough) = 1 AS 'Membership changed; scan again';
           UPDATE ${loyaltyTableRef('LoyaltyMembers')} SET updated_at = @now WHERE COALESCE(NULLIF(member_id, ''), LOWER(TRIM(email))) = @memberId AND LOWER(TRIM(email)) = @email;
           ASSERT (SELECT COUNT(*) FROM ${bookingsTableRef()} WHERE booking_id = @bookingId AND ${expected.join(' AND ')}) = 1 AS 'Appointment changed; scan again';
-          ASSERT (SELECT COUNT(*) FROM ${loyaltyTableRef('LoyaltyLedger')} WHERE LOWER(TRIM(email)) = @email AND booking_id = @bookingId AND type IN ('REDEEM', 'EARN', 'USE')) = 0 AS 'Loyalty activity changed; scan again';
+          ASSERT (SELECT COUNT(*) FROM ${loyaltyTableRef('LoyaltyLedger')} WHERE LOWER(TRIM(email)) = @email AND booking_id = @bookingId AND type IN ('REDEEM', 'USE')) = 0 AS 'Loyalty activity changed; scan again';
           ${redeem && !alreadyRedeemed ? `
           ASSERT (SELECT COUNT(*) FROM ${loyaltyTableRef('LoyaltyLedger')} WHERE COALESCE(NULLIF(member_id, ''), LOWER(TRIM(email))) = @memberId AND type = 'HOTSTONE' AND FORMAT_TIMESTAMP('%Y-%m', SAFE_CAST(created_at AS TIMESTAMP), @timeZone) = @month) < @allowance AS 'Monthly Hot Stone allowance already used';
           ASSERT (SELECT COUNT(*) FROM ${loyaltyTableRef('LoyaltyLedger')} WHERE COALESCE(NULLIF(member_id, ''), LOWER(TRIM(email))) = @memberId AND booking_id = @bookingId AND type = 'HOTSTONE') = 0 AS 'Hot Stone already recorded';
@@ -8759,13 +8762,13 @@ export default async function handler(req, res) {
       const bookingId = String(req.body?.bookingId || '').trim();
       const requestedMemberId = String(req.body?.memberId || '').trim();
       if (bookingId.startsWith('WIX-')) {
-        return res.status(409).json({ message: 'Historical Wix bookings cannot consume current loyalty benefits or earn retroactive points.' });
+        return res.status(409).json({ code: 'NOT_APPLICABLE', message: 'Historical Wix bookings cannot consume current loyalty benefits or earn retroactive points.' });
       }
       if (!bookingId || bookingId.length > 100) {
         return res.status(400).json({ message: 'A valid booking ID is required.' });
       }
       const settings = await getLoyaltySettings();
-      if (!settings.enabled) return res.status(409).json({ message: 'The loyalty program is currently paused.' });
+      if (!settings.enabled) return res.status(409).json({ code: 'NOT_APPLICABLE', message: 'The loyalty program is currently paused.' });
       const bigquery = getBigQueryClient();
       const [membersResult, ledgerResult, bookingsResult] = await Promise.all([
         bqLoyaltyValuesGet('LoyaltyMembers!A:M'),
@@ -8777,7 +8780,17 @@ export default async function handler(req, res) {
       const rowIndex = bookingRows.findIndex((row, index) => index >= (hasHeader ? 1 : 0) && String(row[0] || '') === bookingId);
       if (rowIndex < 0) return res.status(404).json({ message: 'Booking was not found.' });
       const booking = bookingRows[rowIndex];
-      if (readPackageUsage(booking[14])) return res.status(409).json({ message: 'This visit is covered by a prepaid package and cannot also consume loyalty benefits.' });
+      const checkedInAndPaid = Boolean(booking[29]) && Number(booking[11]) > 0 &&
+        (Number(booking[10]) || 0) + 0.005 >= Number(booking[11]) &&
+        !['Cancelled', 'No Show'].includes(String(booking[24] || ''));
+      if (req.body.auto === true) {
+        const allowedBranches = dashboardSession?.role === 'owner' ? null : await getDashboardBranchNames(sheets, dashboardSession);
+        if (allowedBranches && !allowedBranches.has(String(booking[4] || '').trim().toLowerCase())) {
+          return res.status(403).json({ message: 'This booking is outside your assigned branch access.' });
+        }
+        if (!checkedInAndPaid) return res.status(409).json({ code: 'NOT_APPLICABLE', message: 'Check in the client and record full payment first.' });
+      }
+      if (readPackageUsage(booking[14])) return res.status(409).json({ code: 'NOT_APPLICABLE', message: 'This visit is covered by a prepaid package and cannot also consume loyalty benefits.' });
       const email = normalizeLoyaltyEmail(booking[3]);
       const memberRows = (membersResult.data.values || []).slice(1);
       const emailMembers = memberRows.filter((row) => normalizeLoyaltyEmail(row[0]) === email);
@@ -8785,9 +8798,9 @@ export default async function handler(req, res) {
       const applicableMembers = goldMembers.length
         ? goldMembers
         : emailMembers.filter((row) => String(row[5] || '').toLowerCase() !== 'gold');
-      if (!applicableMembers.length) return res.status(409).json({ message: 'This customer is not enrolled in the loyalty program.' });
+      if (!applicableMembers.length) return res.status(409).json({ code: 'NOT_APPLICABLE', message: 'This customer is not enrolled in the loyalty program.' });
       if (applicableMembers.length > 1 && !requestedMemberId) {
-        return res.status(409).json({ message: 'Choose which Gold member should receive points for this visit.' });
+        return res.status(409).json({ code: 'CHOOSE_MEMBER', memberIds: applicableMembers.map(loyaltyMemberId), message: 'Choose which Gold member should receive points for this visit.' });
       }
       const member = requestedMemberId
         ? applicableMembers.find((row) => loyaltyMemberId(row) === requestedMemberId)
@@ -8818,8 +8831,9 @@ export default async function handler(req, res) {
         ? Math.min(availableHours, durationMinutes / 60)
         : 0;
       const freeHotStone = false;
-      if (!isAppointmentCompleteByTime(booking[7], booking[8], booking[12])) {
-        return res.status(409).json({ message: 'Points can only be awarded after the appointment treatment time has passed.' });
+      if (!isAppointmentCompleteByTime(booking[7], booking[8], booking[12]) &&
+          !(checkedInAndPaid && String(booking[7]) <= new Intl.DateTimeFormat('en-CA', { timeZone: CALENDAR_TIME_ZONE }).format(new Date()))) {
+        return res.status(409).json({ message: 'Points can only be awarded after check-in with full payment, or once the treatment time has passed.' });
       }
       const fullyPaid = total > 0 && paidAmount + 0.005 >= total;
       if (!hoursUsed && !freeHotStone && !fullyPaid) {
@@ -8867,7 +8881,7 @@ export default async function handler(req, res) {
         }
       }
       if (!points && !hoursUsed && !freeHotStone) {
-        return res.status(409).json({ message: 'This visit does not qualify for points or prepaid hours.' });
+        return res.status(409).json({ code: 'NOT_APPLICABLE', message: 'This visit does not qualify for points or prepaid hours.' });
       }
       let balanceEmailSent = true;
       let balanceEmailError = '';
